@@ -1,0 +1,82 @@
+"""HTTP layer of the recommender: /recommend, /healthz, /readyz, /metrics, /admin/swap-index. Logs are JSON, one line per request."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+import numpy as np
+from fastapi import FastAPI, Header, HTTPException, Query, Response
+from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
+
+from tsr.serve_core import Recommender
+
+log = logging.getLogger("tsr.serve")
+
+
+def create_app(rec: Recommender, admin_token: str | None = None) -> FastAPI:
+    app = FastAPI(title="tsr", docs_url=None, redoc_url=None)
+    reg = CollectorRegistry()
+    stage_ms = Histogram("tsr_stage_seconds", "time per stage", ["stage"], registry=reg,
+                         buckets=(0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 1.0))  # fmt: skip
+    requests = Counter("tsr_requests_total", "requests", ["outcome"], registry=reg)
+    degraded = Counter("tsr_degraded_total", "responses with a stage cut short or skipped", registry=reg)
+    cold = Counter("tsr_cold_start_total", "responses for users without history", registry=reg)
+    swaps = Counter("tsr_index_swaps_total", "index swaps", ["result"], registry=reg)
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz() -> dict[str, Any]:
+        _, vectors, version = rec.holder.current()
+        return {"status": "ready", "index_version": version, "items": int(vectors.shape[0])}
+
+    @app.get("/recommend/{user_id}")
+    def recommend(user_id: int, k: int = Query(10, ge=1, le=100)) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        try:
+            r = rec.recommend(user_id, k)
+        except Exception:
+            requests.labels("error").inc()
+            log.exception("recommend failed")
+            raise HTTPException(500, "recommendation failed") from None
+        for stage, ms in r.timings_ms.items():
+            if stage != "total":
+                stage_ms.labels(stage).observe(ms / 1000)
+        stage_ms.labels("total").observe(r.timings_ms["total"] / 1000)
+        requests.labels("cached" if r.cached else "ok").inc()
+        degraded.inc(1 if r.degraded else 0)
+        cold.inc(1 if r.cold_start else 0)
+        log.info(json.dumps({"event": "recommend", "user": user_id, "k": k, "ms": round((time.perf_counter() - t0) * 1000, 2),
+                             "cold": r.cold_start, "degraded": r.degraded, "cached": r.cached, "index": r.index_version}))  # fmt: skip
+        return {
+            "user_id": r.user_id, "cold_start": r.cold_start, "degraded": r.degraded, "cached": r.cached,
+            "index_version": r.index_version, "timings_ms": r.timings_ms,
+            "items": [{"item_id": i.item_id, "score": round(i.score, 5), "source": i.source, "why": i.reason} for i in r.items],
+        }  # fmt: skip
+
+    @app.post("/admin/swap-index")
+    def swap(seed: int = 0, noise: float = 0.0, authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """Rebuild the index from the current vectors (plus noise, for the swap test) and swap it in after the probe."""
+        if admin_token is not None and authorization != f"Bearer {admin_token}":
+            raise HTTPException(403, "not allowed")
+        _, vectors, _ = rec.holder.current()
+        new = vectors + noise * np.random.default_rng(seed).normal(size=vectors.shape).astype(np.float32)
+        new /= np.linalg.norm(new, axis=1, keepdims=True)
+        try:
+            out = rec.holder.swap(new)
+        except ValueError as e:
+            swaps.labels("refused").inc()
+            raise HTTPException(409, str(e)) from None
+        swaps.labels("ok").inc()
+        return out
+
+    @app.get("/metrics")
+    def metrics() -> Response:
+        return Response(generate_latest(reg), media_type="text/plain; version=0.0.4")
+
+    return app

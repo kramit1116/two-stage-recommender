@@ -49,5 +49,6 @@ sh("report", py, "-m", "tsr.cli", "report", *mode, "--out", str(OUT / "data_repo
 sh("baselines", py, "-m", "tsr.cli", "baselines", *mode, "--out", str(OUT / "baselines.json"), cwd=repo, check=False)
 sh("install-models", py, "-m", "pip", "install", "-q", "-e", ".[models]", cwd=repo, check=False)
 sh("retrieval", py, "-m", "tsr.cli", "retrieval", *mode, "--epochs", "6", "--out", str(OUT / "retrieval.json"), cwd=repo, check=False)
+sh("ranking", py, "-m", "tsr.cli", "ranking", *mode, "--eval-users", "3000", "--rounds", "300", "--threads", str(os.cpu_count() or 1), "--out", str(OUT / "ranking.json"), cwd=repo, check=False)
 sh("index-bench", py, "-m", "tsr.cli", "index-bench", "--items", "1000000", "--out", str(OUT / "index_bench_1m.json"), cwd=repo, check=False)
 print("done", flush=True)

@@ -27,7 +27,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("download", help="download the archive from zenodo, verify its md5 and unpack it")
     d.add_argument("--out", default="data/raw")
-    for name in ("report", "baselines"):
+    ib = sub.add_parser("index-bench", help="HNSW recall and latency on a synthetic catalogue of N items")
+    ib.add_argument("--items", type=int, default=1_000_000)
+    ib.add_argument("--out", required=True)
+    for name in ("report", "baselines", "retrieval"):
         p = sub.add_parser(name)
         p.add_argument("--raw", default="data/raw")
         p.add_argument("--synthetic", action="store_true")
@@ -35,6 +38,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--users", type=int, default=3000)
         p.add_argument("--videos", type=int, default=800)
         p.add_argument("--out", required=True)
+        if name == "retrieval":
+            p.add_argument("--epochs", type=int, default=8)
+            p.add_argument("--batch", type=int, default=1024)
     a = ap.parse_args(argv)
     if a.cmd == "download":
         rec = data.download(Path(a.out))
@@ -42,11 +48,19 @@ def main(argv: list[str] | None = None) -> int:
             tf.extractall(a.out, filter="data")
         print(json.dumps(rec))
         return 0
+    if a.cmd == "index-bench":
+        report.write(Path(a.out), {"environment": report.environment(), **report.index_benchmark(a.items)})
+        print("wrote", a.out)
+        return 0
     t = tables(a)
     s = data.split(t)
     env = report.environment({"data": "synthetic" if a.synthetic else "KuaiRand-Pure"})
     if a.cmd == "report":
         report.write(Path(a.out), {"environment": env, **report.data_report(t, s)})
+    elif a.cmd == "retrieval":
+        from tsr.two_tower import TowerConfig
+
+        report.write(Path(a.out), {"environment": env, **report.run_retrieval(t, s, TowerConfig(epochs=a.epochs, batch=a.batch))})
     else:
         report.write(Path(a.out), {"environment": env, **report.run_baselines(t, s)})
     print("wrote", a.out)

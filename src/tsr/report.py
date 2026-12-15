@@ -101,3 +101,78 @@ def run_baselines(t: data.Tables, s: data.Splits, ks: tuple[int, ...] = (10, 50,
 def write(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=1, default=float))
+
+
+def run_retrieval(t: data.Tables, s: data.Splits, cfg: Any = None, ks: tuple[int, ...] = (10, 50, 200)) -> dict[str, Any]:
+    """Two-tower with and without the logQ correction, against the baselines' best settings read from `baselines` results.
+
+    The towers are trained on the train split with early stopping on val, then evaluated with history that includes val.
+    """
+    from tsr import encode, two_tower
+
+    n_users, n_items = int(t.users["user_id"].max()) + 1, int(t.videos["video_id"].max()) + 1
+    enc = encode.encode(t.users, t.videos, n_users, n_items)
+    full = pd.concat([s.train, s.val], ignore_index=True)
+    item_pop = np.bincount(s.train.loc[s.train["is_click"] == 1, "video_id"].to_numpy(), minlength=n_items).astype(float)
+    out: dict[str, Any] = {"ks": list(ks), "models": {}}
+    for name, logq in (("two_tower_logq", True), ("two_tower_plain", False)):
+        c = two_tower.TowerConfig(**{**(cfg.__dict__ if cfg else {}), "logq": logq})
+        t0 = time.time()
+        retr, hist = two_tower.train(s.train, s.val, enc, n_users, n_items, c)
+        retr.histories = two_tower.user_histories(full, n_users, n_items, c.hist_len)
+        config = {k: v for k, v in c.__dict__.items() if k != "extra"}
+        entry: dict[str, Any] = {"config": config, "training": hist, "seconds": round(time.time() - t0, 1)}
+        for test_name, test in (("test_random", s.test_random), ("test_standard", s.test_standard)):
+            ev = evaluate.run(retr.score, test, full, n_items, ks=ks)
+            entry[test_name] = {
+                "metrics": evaluate.summarise(ev),
+                "slices": evaluate.slices(ev, full, test, n_items),
+                "coverage@50": round(metrics.coverage([lst[:50] for lst in ev.lists], n_items), 4),
+                "diversity@50": round(metrics.intra_list_diversity([lst[:50] for lst in ev.lists], enc.category), 4),
+                "novelty@50": round(metrics.novelty([lst[:50] for lst in ev.lists], item_pop + 1.0), 3),
+                "mean_popularity_rank_of_top10": _mean_pop_rank(ev.lists, item_pop),
+            }
+            entry[f"_per_user_{test_name}"] = ev.per_user["recall@50"].tolist()
+        out["models"][name] = entry
+        out[f"_retr_{name}"] = retr
+    a, b = out["models"]["two_tower_logq"], out["models"]["two_tower_plain"]
+    out["logq_effect_test_random_recall@50"] = metrics.paired_bootstrap(np.array(a["_per_user_test_random"]), np.array(b["_per_user_test_random"]))
+    # the index: recall against exact search on the learned item embeddings of the corrected model
+    from tsr import index as ix
+
+    retr = out["_retr_two_tower_logq"]
+    emb = retr.item_embeddings()
+    users = np.array(sorted(evaluate.relevant_sets(s.test_random)))[:500]
+    q = retr.user_embeddings(users)
+    out["index_on_real_pool"] = {"items": int(n_items), "rows": ix.recall_vs_exact(ix.HNSWIndex(emb), emb, q, 50, [50, 100, 200, 400])}
+    for m in out["models"].values():
+        for key in [k for k in m if k.startswith("_per_user")]:
+            del m[key]
+    for key in [k for k in out if k.startswith("_retr_")]:
+        del out[key]
+    return out
+
+
+def _mean_pop_rank(lists: list[list[int]], pop: np.ndarray) -> float:
+    """Average popularity rank (0 = most popular) of the first 10 recommended items: low means the model leans on popular items."""
+    rank = np.empty(len(pop), dtype=np.int64)
+    rank[np.argsort(-pop, kind="stable")] = np.arange(len(pop))
+    return round(float(np.mean([rank[lst[:10]].mean() for lst in lists])), 1)
+
+
+def index_benchmark(n: int, dim: int = 32, queries: int = 500, efs: tuple[int, ...] = (16, 32, 64, 128, 256), m: int = 16) -> dict[str, Any]:
+    """HNSW on a synthetic catalogue of `n` clustered vectors: build time, recall against exact search and latency per `ef`."""
+    from tsr import index as ix
+
+    v = ix.synthetic_catalogue(n, dim, clusters=max(10, n // 5000), seed=1)
+    rng = np.random.default_rng(2)
+    q = v[rng.integers(0, n, queries)] + 0.1 * rng.normal(size=(queries, dim)).astype(np.float32)
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    t0 = time.time()
+    idx = ix.HNSWIndex(v, m=m, ef_construction=200, threads=4)
+    build = time.time() - t0
+    t0 = time.time()
+    ix.exact_search(v, q, 50)
+    exact_ms = (time.time() - t0) / queries * 1000
+    return {"items": n, "dim": dim, "synthetic": True, "build_seconds": round(build, 1), "exact_ms_per_query_batched": round(exact_ms, 3),
+            "rows": ix.recall_vs_exact(idx, v, q, 50, list(efs))}  # fmt: skip

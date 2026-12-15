@@ -70,6 +70,7 @@ def load_raw(directory: Path) -> Tables:
     for col in schema.VIDEO_COLUMNS:
         if col not in videos.columns:
             videos[col] = 0
+    videos["tag"] = first_tag(videos["tag"])
     logs = []
     for name in (schema.FILE_STANDARD_EARLY, schema.FILE_STANDARD_LATE, schema.FILE_RANDOM):
         df = pd.read_csv(directory / name)
@@ -79,6 +80,11 @@ def load_raw(directory: Path) -> Tables:
                 df[col] = 0
         logs.append(df[schema.LOG_COLUMNS])
     return Tables(users[schema.USER_COLUMNS], videos[schema.VIDEO_COLUMNS], *logs)
+
+
+def first_tag(tags: pd.Series) -> pd.Series:
+    """The real file holds a comma-separated list of tags per video ("20,43"); the first one is used as the category."""
+    return pd.to_numeric(tags.astype(str).str.split(",").str[0], errors="coerce").fillna(-1).astype(int)
 
 
 def split(t: Tables, val_days: int = 3, test_standard_days: int = 7) -> Splits:

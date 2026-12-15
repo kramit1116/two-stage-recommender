@@ -22,7 +22,7 @@ class Encoded:
 
 
 def _codes(values: pd.Series, max_card: int | None = None) -> tuple[np.ndarray, int]:
-    codes, uniques = pd.factorize(values.fillna(-1), sort=True)
+    codes, uniques = pd.factorize(values.fillna(-1).astype(str), sort=True)  # real columns mix numbers and labels such as UNKNOWN
     out = codes.astype(np.int64) + 1
     card = len(uniques) + 1
     if max_card is not None and card > max_card:  # a high-cardinality id such as an author: hash into buckets

@@ -83,8 +83,15 @@ class IndexHolder:
         with self._lock:
             return self._index, self._vectors, self.version
 
-    def swap(self, vectors: np.ndarray, min_recall: float = 0.9, probe: int = 50) -> dict[str, Any]:
-        """Build in the background (here: in the caller's thread), check count and recall on a probe, then replace."""
+    def swap(self, vectors: np.ndarray, min_recall: float = 0.9, probe: int = 50, min_overlap: float = 0.2) -> dict[str, Any]:
+        """Build in the background (here: in the caller's thread), check the new index, then replace.
+
+        Checks: same dimension, not far fewer items, ANN recall against exact search on the *new* vectors (catches a broken
+        graph), and neighbourhood overlap with the *old* index (catches broken vectors, which exact search cannot see: an
+        index of noise is a perfect index of noise). Overlap is the mean share of an item's 10 nearest neighbours that the
+        old and the new index agree on, for probe items present in both. A retrained model moves vectors, so the default
+        threshold is loose (0.2); noise gives about 0.01.
+        """
         old_n = self._vectors.shape[0]
         if vectors.shape[1] != self._vectors.shape[1]:
             raise ValueError("embedding dimension changed")
@@ -96,9 +103,20 @@ class IndexHolder:
         rec = recall_vs_exact(new, vectors, q, min(10, len(vectors)), [64])[0]["recall_vs_exact"]
         if rec < min_recall:
             raise ValueError(f"probe recall {rec:.3f} is below {min_recall}")
+        overlap = self._overlap(new, vectors, probe)
+        if overlap < min_overlap:
+            raise ValueError(f"neighbourhood overlap with the old index {overlap:.3f} is below {min_overlap}: the new vectors look unrelated")
         with self._lock:
             self._index, self._vectors, self.version = new, vectors, self.version + 1
-        return {"version": self.version, "items": int(vectors.shape[0]), "probe_recall": float(rec)}
+        return {"version": self.version, "items": int(vectors.shape[0]), "probe_recall": float(rec), "overlap_with_old": float(overlap)}
+
+    def _overlap(self, new: HNSWIndex, vectors: np.ndarray, probe: int, k: int = 10) -> float:
+        n = min(len(vectors), self._vectors.shape[0])
+        ids = np.random.default_rng(1).choice(n, size=min(probe, n), replace=False)
+        old_ids, _ = self._index.search(self._vectors[ids], k + 1)
+        new_ids, _ = new.search(vectors[ids], k + 1)
+        shares = [len((set(o.tolist()) - {int(i)}) & (set(m.tolist()) - {int(i)})) / k for i, o, m in zip(ids, old_ids, new_ids, strict=True)]
+        return float(np.mean(shares))
 
 
 @dataclass

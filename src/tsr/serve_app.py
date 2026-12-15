@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,12 @@ from tsr.serve_core import Recommender
 log = logging.getLogger("tsr.serve")
 
 
-def create_app(rec: Recommender, admin_token: str | None = None) -> FastAPI:
+def create_app(
+    rec: Recommender, admin_token: str | None = None, vector_source: Callable[[], np.ndarray] | None = None,
+) -> FastAPI:
+    """`admin_token` guards /admin/swap-index; with no token the route refuses every call (it is never open). The vectors for a
+    swap come from `vector_source` (for example "load the newly trained embeddings"); without one, the route rebuilds the
+    index from the vectors in use."""
     app = FastAPI(title="tsr", docs_url=None, redoc_url=None)
     reg = CollectorRegistry()
     stage_ms = Histogram("tsr_stage_seconds", "time per stage", ["stage"], registry=reg,
@@ -86,13 +93,13 @@ def create_app(rec: Recommender, admin_token: str | None = None) -> FastAPI:
         }  # fmt: skip
 
     @app.post("/admin/swap-index")
-    def swap(seed: int = 0, noise: float = 0.0, authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        """Rebuild the index from the current vectors (plus noise, for the swap test) and swap it in after the probe."""
-        if admin_token is not None and authorization != f"Bearer {admin_token}":
+    def swap(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        """Build a new index from `vector_source` (or the current vectors), check it against the old one, and swap it in."""
+        if admin_token is None:
+            raise HTTPException(403, "admin routes are disabled: set TSR_ADMIN_TOKEN")
+        if not hmac.compare_digest(authorization or "", f"Bearer {admin_token}"):
             raise HTTPException(403, "not allowed")
-        _, vectors, _ = rec.holder.current()
-        new = vectors + noise * np.random.default_rng(seed).normal(size=vectors.shape).astype(np.float32)
-        new /= np.linalg.norm(new, axis=1, keepdims=True)
+        new = vector_source() if vector_source else rec.holder.current()[1].copy()
         try:
             out = rec.holder.swap(new)
         except ValueError as e:

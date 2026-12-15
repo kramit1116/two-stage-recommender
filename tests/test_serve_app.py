@@ -28,10 +28,10 @@ def test_bad_k_is_rejected() -> None:
 
 
 def test_metrics_count_requests_stages_and_swaps() -> None:
-    c, _ = client()
+    c, _ = client(admin_token="t")
     c.get("/recommend/1")
     c.get("/recommend/999")
-    assert c.post("/admin/swap-index?noise=0.01").json()["version"] == 2
+    assert c.post("/admin/swap-index", headers={"Authorization": "Bearer t"}).json()["version"] == 2
     text = c.get("/metrics").text
     assert 'tsr_requests_total{outcome="ok"} 2.0' in text and "tsr_cold_start_total 1.0" in text
     assert 'tsr_stage_seconds_count{stage="candidates"} 2.0' in text and 'tsr_index_swaps_total{result="ok"} 1.0' in text
@@ -74,3 +74,22 @@ def test_history_per_user_and_number_of_users_are_bounded() -> None:
     assert c.post("/click/2/1").status_code == 200 and c.post("/click/3/1").status_code == 200
     assert c.post("/click/4/1").status_code == 422 and 4 not in rec.histories
     assert c.post("/click/2/9").status_code == 200  # a known user is still served when the table is full
+
+
+def test_swap_route_is_closed_without_a_token() -> None:
+    c, rec = client()
+    assert c.post("/admin/swap-index").status_code == 403
+    assert c.post("/admin/swap-index", headers={"Authorization": "Bearer "}).status_code == 403
+    assert rec.holder.version == 1
+
+
+def test_swap_of_unrelated_vectors_is_refused_and_counted() -> None:
+    rng = np.random.default_rng(5)
+    vecs, pop, holder = world()
+    noise = rng.normal(size=vecs.shape).astype(np.float32)
+    noise /= np.linalg.norm(noise, axis=1, keepdims=True)
+    rec = sc.Recommender(holder, FakeUsers(vecs), {1: [3, 4, 5]}, pop)
+    c = TestClient(serve_app.create_app(rec, admin_token="t", vector_source=lambda: noise))
+    r = c.post("/admin/swap-index", headers={"Authorization": "Bearer t"})
+    assert r.status_code == 409 and "unrelated" in r.json()["detail"] and rec.holder.version == 1
+    assert 'tsr_index_swaps_total{result="refused"} 1.0' in c.get("/metrics").text

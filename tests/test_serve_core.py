@@ -149,3 +149,18 @@ def test_queries_during_repeated_swaps_never_fail() -> None:
     for x in th:
         x.join()
     assert not errors and versions == {2, 3, 4, 5, 6}
+
+
+def test_swap_accepts_slightly_moved_vectors_and_refuses_noise() -> None:
+    vecs, _, holder = world()
+    rng = np.random.default_rng(3)
+
+    def moved(scale: float) -> np.ndarray:
+        v = vecs + scale * rng.normal(size=vecs.shape).astype(np.float32)
+        return (v / np.linalg.norm(v, axis=1, keepdims=True)).astype(np.float32)
+
+    ok = holder.swap(moved(0.05))
+    assert ok["version"] == 2 and ok["overlap_with_old"] > 0.5
+    with pytest.raises(ValueError, match="unrelated"):
+        holder.swap(moved(100.0))
+    assert holder.version == 2

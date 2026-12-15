@@ -1,0 +1,92 @@
+{
+ "environment": {
+  "date": "2026-12-15T10:16Z",
+  "commit": "8468425",
+  "dirty": false,
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "data": "synthetic"
+ },
+ "users_with_history": 3000,
+ "items": 800,
+ "runs": {
+  "threads_1": {
+   "requests": 600,
+   "requests_per_second": 122.2,
+   "degraded_responses": 0,
+   "stage_ms": {
+    "cache": {
+     "p50": 0.01,
+     "p95": 0.02,
+     "p99": 0.03
+    },
+    "candidates": {
+     "p50": 1.39,
+     "p95": 1.68,
+     "p99": 2.11
+    },
+    "ranking": {
+     "p50": 6.85,
+     "p95": 9.01,
+     "p99": 10.11
+    },
+    "rerank": {
+     "p50": 0.01,
+     "p95": 0.01,
+     "p99": 0.04
+    },
+    "total": {
+     "p50": 8.29,
+     "p95": 10.63,
+     "p99": 11.85
+    }
+   }
+  },
+  "threads_4": {
+   "requests": 600,
+   "requests_per_second": 76.4,
+   "degraded_responses": 596,
+   "stage_ms": {
+    "cache": {
+     "p50": 0.01,
+     "p95": 0.03,
+     "p99": 0.04
+    },
+    "candidates": {
+     "p50": 21.96,
+     "p95": 44.53,
+     "p99": 54.72
+    },
+    "ranking": {
+     "p50": 31.47,
+     "p95": 52.75,
+     "p99": 65.8
+    },
+    "rerank": {
+     "p50": 0.01,
+     "p95": 0.02,
+     "p99": 0.06
+    },
+    "total": {
+     "p50": 50.82,
+     "p95": 73.11,
+     "p99": 85.41
+    }
+   }
+  }
+ },
+ "cold_start_total_ms": {
+  "p50": 0.06,
+  "p95": 0.11,
+  "p99": 0.14
+ },
+ "budget_ms": {
+  "cache": 2.0,
+  "candidates": 10.0,
+  "features": 5.0,
+  "ranking": 20.0,
+  "rerank": 2.0,
+  "total": 50.0
+ }
+}

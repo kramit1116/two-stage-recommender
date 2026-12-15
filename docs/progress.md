@@ -29,3 +29,15 @@
 ## Known problems
 - zenodo.org is blocked in the build session: real-data runs go through a Kaggle kernel (design 3.1).
 - History of this project is short so far (about 20 commits); the remaining milestones add the rest as separate steps.
+
+## Update 2026-12-15 (build run 3)
+- M4 `tsr.ranker`: point-in-time features (counts, user-category clicks), LightGBM binary and lambdarank, exposure weights, candidate union and rerank; tests include a leakage test (features of a day do not change when later labels change).
+- M5 `tsr.offpolicy`: replay, IPS, SNIPS with user-cluster intervals, slate value; tested against a simulation with known truth.
+- `tsr.cli ranking` runs ranker variants, retrieval plus ranking against ALS/popularity and off-policy estimates (kernel `kaggle/real` now runs it too).
+- M6 `tsr.serve_core` (stages, budgets, rank fusion, cache, cold start, index hot swap) and `tsr.serve_app` (FastAPI, metrics, JSON logs), `tsr.demo` builds it from trained models.
+- Serving benchmark on the synthetic data (`results/serve_bench_synthetic.json`): one thread 122 requests/s, total p95 10.6 ms; four threads in one process are SLOWER (76 requests/s, 596 of 600 responses degraded): the pipeline is Python-bound, so threads do not scale. Serve with several worker processes; not yet measured.
+- real-data kernel run 2 failed on a read timeout while downloading from zenodo; retries added, rerun submitted (job branch -5).
+
+## Next
+1. Collect kernel tsr-real (job -5), save out/*.json to results/real/, fill README.
+2. Demo UI (M7), README, CI, docs/bias.md, interview notes in the control repo.

@@ -178,3 +178,98 @@ def index_benchmark(n: int, dim: int = 32, queries: int = 500, efs: tuple[int, .
     exact_ms = (time.time() - t0) / queries * 1000
     return {"items": n, "dim": dim, "synthetic": True, "build_seconds": round(build, 1), "exact_ms_per_query_batched": round(exact_ms, 3),
             "rows": ix.recall_vs_exact(idx, v, q, 50, list(efs))}  # fmt: skip
+
+
+def run_ranking(
+    t: data.Tables,
+    s: data.Splits,
+    ks: tuple[int, ...] = (10, 50, 200),
+    n_eval_users: int = 3000,
+    per_source: int = 100,
+    rounds: int = 300,
+    threads: int = 1,
+) -> dict[str, Any]:
+    """Ranker variants on logged impressions, then retrieval + ranking against the baselines on the random-exposure test.
+
+    Impression metrics use every logged event of a test set (AUC of the click). The end-to-end part scores candidates
+    (union of ALS and popularity top `per_source`) for a sample of `n_eval_users` test users, as the cost of scoring
+    every pair is large; the sample is the first users by id, stated in the output.
+    """
+    from tsr import offpolicy, ranker
+
+    n_users, n_items = int(t.users["user_id"].max()) + 1, int(t.videos["video_id"].max()) + 1
+    standard = pd.concat([t.standard_early, t.standard_late], ignore_index=True)  # the random log never feeds a feature
+    fb = ranker.FeatureBuilder(t, standard)
+    Xtr, Xva = fb.frame(s.train), fb.frame(s.val)
+    tests = {"test_random": s.test_random, "test_standard": s.test_standard}
+    Xte = {name: fb.frame(df) for name, df in tests.items()}
+    out: dict[str, Any] = {"ks": list(ks), "variants": {}, "baselines_on_impressions": {}}
+    for name, X in Xte.items():
+        out["baselines_on_impressions"][name] = {
+            "item_ctr_only": ranker.impression_metrics(X["i_ctr"].to_numpy(), tests[name]),
+            "user_ctr_only": ranker.impression_metrics(X["u_ctr"].to_numpy(), tests[name]),
+            "item_ctr_times_user_tag_share": ranker.impression_metrics((X["i_ctr"] * (X["u_tag_share"] + 0.05)).to_numpy(), tests[name]),
+        }  # fmt: skip
+    w = ranker.exposure_weights(s.train, n_items)
+    rankers: dict[str, ranker.Ranker] = {}
+    for objective in ("binary", "lambdarank"):
+        for ipw in (False, True):
+            key = f"{objective}{'_ipw' if ipw else ''}"
+            t0 = time.time()
+            cfg = ranker.RankerConfig(objective=objective, ipw=ipw, rounds=rounds, params={"num_threads": threads})
+            r = ranker.Ranker(cfg).fit(Xtr, s.train, Xva, s.val, weights=w)
+            rankers[key] = r
+            out["variants"][key] = {
+                "seconds": round(time.time() - t0, 1),
+                "best_iteration": r.best_iteration,
+                **{name: ranker.impression_metrics(r.score(X), tests[name]) for name, X in Xte.items()},
+                "feature_importance_top10": dict(list(r.importance().items())[:10]),
+            }
+    # end to end: candidates from the baselines, re-ranked, scored like retrieval on the random-exposure test
+    full = pd.concat([s.train, s.val], ignore_index=True)
+    pop = baselines.Popularity(window_days=7).fit(full, n_users, n_items)
+    als = baselines.ALS(factors=32, reg=1.0, alpha=10.0, iterations=8).fit(full, n_users, n_items)
+    users = np.array(sorted(evaluate.relevant_sets(s.test_random)))[:n_eval_users]
+    test = s.test_random[s.test_random["user_id"].isin(users)]
+    seen = evaluate.seen_sets(full)
+    cands = ranker.union_candidates([als, pop], users, n_items, per_source, seen)
+    date = int(s.test_random["date"].min())
+    rel = evaluate.relevant_sets(test)
+    # share of each user's clicked test items that the candidate set contains: the ceiling for any re-ranker
+    cand_recall = float(np.mean([len(set(cands[int(u)].tolist()) & rel[int(u)]) / len(rel[int(u)]) for u in users if int(u) in rel]))
+    e2e: dict[str, Any] = {"users": int(len(users)), "per_source": per_source, "feature_date": date, "candidate_recall": round(cand_recall, 4)}
+    paired: dict[str, np.ndarray] = {}
+    systems: dict[str, Any] = {"popularity": pop.score, "als": als.score}
+    for key, r in rankers.items():
+        mat = ranker.rerank_scores(fb, r, cands, users, n_items, date)
+        lookup = {int(u): i for i, u in enumerate(users)}
+        systems[f"rank_{key}"] = (lambda us, mat=mat, lookup=lookup: mat[[lookup[int(u)] for u in us]])
+    for name, fn in systems.items():
+        ev = evaluate.run(fn, test, full, n_items, ks=ks)
+        e2e[name] = evaluate.summarise(ev)
+        paired[name] = ev.per_user["recall@50"]
+    e2e["paired_vs_als_recall@50"] = {n: metrics.paired_bootstrap(v, paired["als"]) for n, v in paired.items() if n != "als"}
+    out["end_to_end_test_random"] = e2e
+    # off-policy: what each system would earn if it showed its first choice, from the random-exposure log
+    pool = int(s.test_random["video_id"].nunique())
+    policies: dict[str, Any] = {}
+    for name, fn in systems.items():
+        def top1(us: np.ndarray, fn: Any = fn) -> np.ndarray:
+            picks = []
+            for u in us:
+                row = np.array(fn(np.array([u]))[0], dtype=float, copy=True)
+                row[list(seen.get(int(u), ()))] = -np.inf  # a policy does not re-show what the user already clicked
+                picks.append(int(np.argmax(row)))
+            return np.array(picks)
+
+        def top10(us: np.ndarray, fn: Any = fn) -> np.ndarray:
+            return np.array([evaluate.top_k(np.asarray(fn(np.array([u])), dtype=float), 10)[0] for u in us])
+
+        policies[name] = {
+            "top1": offpolicy.estimate(test, top1, pool),
+            "top10_slate_click": offpolicy.slate_value(test, top10),
+            "top10_slate_long_view": offpolicy.slate_value(test, top10, reward="long_view"),
+        }
+    out["off_policy_test_random"] = {"pool_size": pool, "users": int(len(users)), "policies": policies,
+                                     "log_vs_random": offpolicy.policy_gap_naive_vs_random(full, s.test_random)}  # fmt: skip
+    return out

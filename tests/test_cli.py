@@ -28,3 +28,14 @@ def test_retrieval_and_index_bench_run_on_synthetic_data(tmp_path: Path) -> None
     assert cli.main(["index-bench", "--items", "3000", "--out", str(tmp_path / "i.json")]) == 0
     i = json.loads((tmp_path / "i.json").read_text())
     assert i["synthetic"] and i["rows"][0]["ef"] == 16 and i["build_seconds"] >= 0
+
+
+def test_ranking_runs_on_synthetic_data(tmp_path: Path) -> None:
+    small = ["--synthetic", "--users", "250", "--videos", "100", "--seed", "5"]
+    assert cli.main(["ranking", *small, "--eval-users", "40", "--rounds", "15", "--out", str(tmp_path / "k.json")]) == 0
+    r = json.loads((tmp_path / "k.json").read_text())
+    assert set(r["variants"]) == {"binary", "binary_ipw", "lambdarank", "lambdarank_ipw"}
+    assert 0.5 < r["variants"]["binary"]["test_random"]["auc"] <= 1.0
+    e = r["end_to_end_test_random"]
+    assert {"popularity", "als", "rank_binary"} <= set(e) and e["users"] > 0
+    assert set(r["off_policy_test_random"]["policies"]["als"]["top1"]) == {"replay", "snips", "ips"}

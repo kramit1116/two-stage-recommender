@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     ib = sub.add_parser("index-bench", help="HNSW recall and latency on a synthetic catalogue of N items")
     ib.add_argument("--items", type=int, default=1_000_000)
     ib.add_argument("--out", required=True)
-    for name in ("report", "baselines", "retrieval"):
+    for name in ("report", "baselines", "retrieval", "ranking"):
         p = sub.add_parser(name)
         p.add_argument("--raw", default="data/raw")
         p.add_argument("--synthetic", action="store_true")
@@ -38,6 +38,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--users", type=int, default=3000)
         p.add_argument("--videos", type=int, default=800)
         p.add_argument("--out", required=True)
+        if name == "ranking":
+            p.add_argument("--eval-users", type=int, default=3000)
+            p.add_argument("--rounds", type=int, default=300)
+            p.add_argument("--threads", type=int, default=1)
         if name == "retrieval":
             p.add_argument("--epochs", type=int, default=8)
             p.add_argument("--batch", type=int, default=1024)
@@ -61,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
         from tsr.two_tower import TowerConfig
 
         report.write(Path(a.out), {"environment": env, **report.run_retrieval(t, s, TowerConfig(epochs=a.epochs, batch=a.batch))})
+    elif a.cmd == "ranking":
+        report.write(Path(a.out), {"environment": env, **report.run_ranking(t, s, n_eval_users=a.eval_users, rounds=a.rounds, threads=a.threads)})
     else:
         report.write(Path(a.out), {"environment": env, **report.run_baselines(t, s)})
     print("wrote", a.out)

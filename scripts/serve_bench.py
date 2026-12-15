@@ -51,10 +51,10 @@ def main() -> int:
             nonlocal degraded
             for u in chunk:
                 r = rec.recommend(u, 10)
-                with lock:
+                with lock:  # noqa: B023  (threads are joined inside the loop iteration)
                     degraded += bool(r.degraded)
                     for k, v in r.timings_ms.items():
-                        stage.setdefault(k, []).append(v)
+                        stage.setdefault(k, []).append(v)  # noqa: B023
 
         for u in users[:20]:
             rec.recommend(u, 10)  # warm up

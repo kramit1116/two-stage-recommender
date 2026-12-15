@@ -48,3 +48,7 @@
 - Retrieval on the random-exposure test (recall@50): two-tower+logQ 0.0141, two-tower plain 0.0126, popularity 0.0126, item-item 0.0134, ALS 0.0133.
   The two-tower beats popularity only slightly and the gap is within the confidence intervals for several rows: reported as it is, not as a win.
 - Next: resubmit the kernel with the ranking step and collect `ranking.json`.
+
+## Build finished (2026-12-15)
+- Real ranking and off-policy results saved to `results/real/ranking.json` (kernel commit a8a73bb). README, docs/bias.md, ci.yml added; CI run 49571161896 green on claude/ci at 2a1aa34 (found and fixed: prometheus-client missing from the serve extra).
+- Not built: multi-task neural ranker with bias tower, position-bias simulator (README Limitations). Demo screenshots are synthetic data.

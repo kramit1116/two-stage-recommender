@@ -57,3 +57,7 @@
 - R1 click validation + bounds (R6), R2 swap route closed without token and overlap check, R5 same seen-mask for all slates, R7 tab/hour reach the ranker, R8 `ef_effective`, R9/R10 README lines, R4 neural multi-task ranker + position tower + simulator (`results/position_sim.json`), R3 two-tower via HNSW as candidate source in `run_ranking`.
 - Kernel tsr-real (ranking step only) submitted via job branch -10: collect, copy `out/ranking.json` to `results/real/ranking.json`, replace the two "Pending rerun" sections of the README (end-to-end table with per-source candidate recall and the neural ranker, off-policy slate table with `rank_lambdarank_ipw`).
 - R11 history: new work is in small commits.
+
+## Rerun collected (2026-12-15)
+- Kernel tsr-real (ranking only, kernel commit 9378276) collected from job branch -11; `results/real/ranking.json` replaced. README end-to-end and off-policy sections now carry the new numbers (the two "Pending rerun" notes are gone). Result: two-tower alone is level with ALS (0.0149 vs 0.0151 recall@50); no ranker beats ALS; exposure weights lower recall. Reported as is.
+- Next: push claude/ci once, then hand over to recheck.

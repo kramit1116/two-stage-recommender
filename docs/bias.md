@@ -20,11 +20,11 @@ sets share no top-50 items (`results/real/data_report.json`, `random_vs_policy_i
 ## What is used
 1. A random-exposure test set, so evaluation does not reward copying the old policy.
 2. Exposure weights in the ranker (`exposure_weights`): inverse of the item's empirical exposure share, clipped at 10. This is a
-   stand-in propensity, not a logged one. On the real data it did not improve recall@50 (rankers with weights 0.0112 and 0.0122
-   against 0.0125 and 0.0127 without), so no benefit is claimed.
+   stand-in propensity, not a logged one. On the real data it did not improve recall@50 (rankers with weights 0.0105 and 0.0115
+   against 0.0134 and 0.0127 without; the weighted binary ranker is significantly below ALS, the unweighted one is not), so no benefit is claimed.
 3. Replay, IPS and SNIPS on the random log, where the propensity is 1 / pool size and does not depend on the user
    (`tsr.offpolicy`, tested against simulations with known truth). The replay estimate uses only the users whose logged video falls in
-   the evaluated slate, so each policy is judged on a different small subset (68 to 185 users); the intervals are wide.
+   the evaluated slate, so each policy is judged on a different small subset (135 to 190 users); the intervals are wide.
 
 ## What is not done
 Position bias on real traffic (needs logged slots), doubly robust estimation, and any claim about online performance.

@@ -1,0 +1,57 @@
+{
+ "environment": {
+  "date": "2026-12-15T10:20Z",
+  "commit": "14b099a",
+  "dirty": false,
+  "python": "3.13.18",
+  "platform": "Linux-6.18.55+-x86_64-with-glibc2.39",
+  "cpus": 4
+ },
+ "items": 1000000,
+ "dim": 32,
+ "synthetic": true,
+ "build_seconds": 137.7,
+ "exact_ms_per_query_batched": 10.884,
+ "rows": [
+  {
+   "ef": 16,
+   "k": 50,
+   "recall_vs_exact": 0.8359,
+   "p50_ms": 0.122,
+   "p95_ms": 0.161,
+   "qps_single_thread": 7755.6
+  },
+  {
+   "ef": 32,
+   "k": 50,
+   "recall_vs_exact": 0.8359,
+   "p50_ms": 0.121,
+   "p95_ms": 0.163,
+   "qps_single_thread": 7776.6
+  },
+  {
+   "ef": 64,
+   "k": 50,
+   "recall_vs_exact": 0.8857,
+   "p50_ms": 0.147,
+   "p95_ms": 0.194,
+   "qps_single_thread": 6464.7
+  },
+  {
+   "ef": 128,
+   "k": 50,
+   "recall_vs_exact": 0.9538,
+   "p50_ms": 0.267,
+   "p95_ms": 0.339,
+   "qps_single_thread": 3604.5
+  },
+  {
+   "ef": 256,
+   "k": 50,
+   "recall_vs_exact": 0.9904,
+   "p50_ms": 0.484,
+   "p95_ms": 0.693,
+   "qps_single_thread": 1954.3
+  }
+ ]
+}

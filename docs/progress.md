@@ -41,3 +41,10 @@
 ## Next
 1. Collect kernel tsr-real (job -5), save out/*.json to results/real/, fill README.
 2. Demo UI (M7), README, CI, docs/bias.md, interview notes in the control repo.
+
+## Real-data run collected (2026-12-15)
+- Kernel tsr-real, KuaiRand-Pure, CPU: baselines, retrieval (two-tower with and without logQ), HNSW benchmark on 1M items. Raw files in `results/real/`.
+  Commit of the kernel code: 14b099a (before the ranking step was added, so `ranking.json` is not in this run).
+- Retrieval on the random-exposure test (recall@50): two-tower+logQ 0.0141, two-tower plain 0.0126, popularity 0.0126, item-item 0.0134, ALS 0.0133.
+  The two-tower beats popularity only slightly and the gap is within the confidence intervals for several rows: reported as it is, not as a win.
+- Next: resubmit the kernel with the ranking step and collect `ranking.json`.

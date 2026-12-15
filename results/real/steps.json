@@ -1,0 +1,38 @@
+{
+  "clone": {
+    "exit": 0,
+    "seconds": 0.3
+  },
+  "install": {
+    "exit": 0,
+    "seconds": 9.6
+  },
+  "download": {
+    "exit": 0,
+    "seconds": 57.5
+  },
+  "listing": {
+    "exit": 0,
+    "seconds": 0.0
+  },
+  "report": {
+    "exit": 0,
+    "seconds": 5.1
+  },
+  "baselines": {
+    "exit": 0,
+    "seconds": 154.0
+  },
+  "install-models": {
+    "exit": 0,
+    "seconds": 71.6
+  },
+  "retrieval": {
+    "exit": 0,
+    "seconds": 276.9
+  },
+  "index-bench": {
+    "exit": 0,
+    "seconds": 151.0
+  }
+}

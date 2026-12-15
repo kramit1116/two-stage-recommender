@@ -5,8 +5,10 @@ random: KuaiRand-Pure. The point of the project is the evaluation, not a leaderb
 random-exposure test set, bootstrap intervals, baselines built first, point-in-time features, off-policy estimates, and a
 serving stack with latency budgets.
 
-**Status: retrieval, ranking, off-policy estimates and serving are built and measured. The honest result is that the learned
-models barely beat popularity.** A neural multi-task ranker and a position-bias simulator were in the design and are not built.
+**Status: retrieval, ranking (LightGBM and a small multi-task neural ranker), off-policy estimates, a position-bias simulation and
+serving are built. The honest result so far is that the learned models barely beat popularity.** After the first review the
+end-to-end and off-policy tables below are being rerun with the two-tower as a candidate source (kernel `tsr-real`, submitted
+2026-12-15); until that run is collected they show the earlier run and say so.
 
 ![Candidate inspector at 1440 px, synthetic data](docs/img/inspector-1440.png)
 
@@ -42,9 +44,17 @@ Everything below is read from `results/real/` (Kaggle CPU kernel `kaggle/real`, 
   baselines on random exposure is small and not clearly established; this is reported as it is, not as a win.
 - On `test_standard` the logQ model reaches 0.195 against 0.092 without it, close to ALS (0.202). That test rewards agreeing with
   the old policy, so it says less about quality.
-- Recall is low everywhere because a user's random-exposure positives are few and the catalogue is 7.5k items.
+- Recall is low everywhere because a user's random-exposure positives are few and the catalogue is 7.5k items. A test positive the user
+  had already clicked in training is removed from the ranking but stays in the denominator, so recall cannot reach 1 for such users.
+- ALS on the real data uses a smaller grid than on synthetic data (one factor size, one regularisation, two alphas) because each fit
+  takes minutes in plain numpy.
 
-### End to end (retrieval candidates, then LightGBM), test_random, 3,000 users, recall@50
+### End to end (candidates, then LightGBM), test_random, 3,000 users, recall@50
+
+**Pending rerun.** The numbers below are from the earlier run (`results/real/ranking.json`, commit a8a73bb): the candidates were the
+union of **ALS and popularity only**; the two-tower did not feed the ranker, so this table does not measure the two-tower
+followed by a ranker. The code now uses the two-tower (through HNSW), ALS and popularity, adds the neural multi-task ranker and
+the recall of each source; the rerun is submitted and these rows will be replaced by it.
 
 | System | recall@50 | ndcg@10 |
 |---|---|---|
@@ -64,6 +74,11 @@ policy chose to show, so they are not comparable with recall above.
 
 ### Off-policy estimate of a top-10 slate (replay on random logs)
 
+**Pending rerun.** These rows were computed before a fix: popularity and ALS slates were not stripped of items the user had
+already clicked, while the ranker slates were, so the rows were not like for like. All policies now use the same rule
+(`report.policy_picks`, tested); the rerun will replace this table. The `lambdarank_ipw` variant is in `ranking.json` and will be in
+the new table.
+
 Click value of the top-10 slate, estimated only on the users whose logged random video falls inside the slate:
 
 | Policy | click value | matches |
@@ -79,11 +94,23 @@ conditional on the logged video being in the slate. It does not show that popula
 data cannot separate the policies. The logging propensity is 1 / pool size only for the random-exposure rows
 (`src/tsr/offpolicy.py` explains the assumption); IPS on the first slot is far noisier (match counts of 6 to 25).
 
+### Position bias, on simulated slates (`results/position_sim.json`)
+
+KuaiRand has no slot positions, so position bias cannot be measured on it. `tsr.position` simulates slates with a known
+examination curve (a user looks at slot p with probability 1/(1+p)) and a logging policy that puts relevant items first, so slot
+and relevance are confounded. The neural ranker (`tsr.neural_ranker`) models P(click) = P(relevant | features) x P(examined | slot)
+and ranks by the first factor only. Over three seeds the learned curve, relative to slot 0, is within 0.025 of the true one (max
+absolute error), and on slates with shuffled slots the AUC for "more relevant half" is 0.973 to 0.977 with the tower against
+0.946 to 0.959 without it. This checks the method on data where the answer is known; it is **not** a measurement on real
+traffic, the features are noisy copies of the latent vectors, and the real logs have no slot, so on KuaiRand the tower is off.
+
 ### Index and serving
 
 - HNSW on the real 7,583 items: recall vs exact 0.998 at ef=100, p50 0.10 ms (`results/real/retrieval.json`). On a
   **synthetic** one-million-item catalogue (32 dimensions, not real embeddings): recall 0.954 at ef=128 with p50 0.27 ms,
   0.990 at ef=256 (`results/real/index_bench_1m.json`).
+- The `ef=16` and `ef=32` rows of `results/real/index_bench_1m.json` both ran at ef=50 (the search uses at least k=50), which is why
+  their recall is identical (0.8359); code now records `ef_effective`, the old file was produced before that.
 - Serving on synthetic data, one process (`results/serve_bench_synthetic.json`): 122 requests/s with one thread, total p95 10.6 ms.
   Four threads in one process were slower (76 requests/s, 596 of 600 responses hit a stage budget and degraded): the path is
   Python-bound. Several worker processes were not measured. No real-data serving numbers exist.
@@ -96,7 +123,12 @@ make check                   # ruff, mypy --strict, pytest (synthetic data, CPU)
 python -m tsr.cli baselines --synthetic --out /tmp/baselines.json
 python -m tsr.serve --synthetic          # demo UI and API on http://127.0.0.1:8000
 make data                    # KuaiRand-Pure then drop --synthetic from the commands above
+python -m tsr.cli position-sim --out /tmp/position_sim.json   # position-bias tower on simulated slates
 ```
+
+`/click/{user}/{item}` refuses items outside the catalogue and keeps the last 200 clicks per user. `/recommend/{user}` takes `tab`
+and `hour`, which the ranker uses (they carry most of its gain). `/admin/swap-index` is closed unless `TSR_ADMIN_TOKEN` is set; a new
+index is checked against the old one (recall against exact search, and neighbourhood overlap with the old index) before the swap.
 
 The real-data numbers come from `kaggle/real/run.py`, which runs `download`, `report`, `baselines`, `retrieval` and `ranking`.
 
@@ -110,15 +142,16 @@ request -> cache -> candidates (two-tower + HNSW, item-item, ALS, popularity; ra
 ```
 
 Modules: `tsr.data` (split), `tsr.features` (point-in-time), `tsr.two_tower`, `tsr.index`, `tsr.ranker`, `tsr.offpolicy`,
-`tsr.serve_core` / `serve_app` (stages, FastAPI, metrics, JSON logs). Design and rejected options: `docs/design.md`.
+`tsr.neural_ranker`, `tsr.position`, `tsr.serve_core` / `serve_app` (stages, FastAPI, metrics, JSON logs). Design and rejected options: `docs/design.md`.
 Bias and what random exposure fixes: `docs/bias.md`.
 
 ## Limitations
 
 - One dataset, one seed per model, 3,000 evaluation users for the end-to-end and off-policy rows.
 - Two-tower margin over popularity is small; ranking does not improve recall over the candidates. No claim of a good recommender.
-- Position bias is not measured: the data has no slot positions. The multi-task neural ranker with a bias tower and a position-bias
-  simulator from the design are not built; the exposure weights are a stand-in propensity, not a logged one.
+- Position bias is not measured on real data (no slot positions); the bias tower is tested only on simulated slates. The exposure
+  weights are a stand-in propensity, not a logged one.
+- Serving scores with the request's `tab` and `hour` (default tab 0, hour 12); the end-to-end rows use that fixed context.
 - The million-item index benchmark uses random vectors.
 - Throughput was measured on synthetic data only, single process.
 - The demo screenshots are from synthetic data.

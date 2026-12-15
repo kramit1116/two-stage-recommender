@@ -52,3 +52,8 @@
 ## Build finished (2026-12-15)
 - Real ranking and off-policy results saved to `results/real/ranking.json` (kernel commit a8a73bb). README, docs/bias.md, ci.yml added; CI run 49571161896 green on claude/ci at 2a1aa34 (found and fixed: prometheus-client missing from the serve extra).
 - Not built: multi-task neural ranker with bias tower, position-bias simulator (README Limitations). Demo screenshots are synthetic data.
+
+## Fix round 1 (review 0f7953b)
+- R1 click validation + bounds (R6), R2 swap route closed without token and overlap check, R5 same seen-mask for all slates, R7 tab/hour reach the ranker, R8 `ef_effective`, R9/R10 README lines, R4 neural multi-task ranker + position tower + simulator (`results/position_sim.json`), R3 two-tower via HNSW as candidate source in `run_ranking`.
+- Kernel tsr-real (ranking step only) submitted via job branch -10: collect, copy `out/ranking.json` to `results/real/ranking.json`, replace the two "Pending rerun" sections of the README (end-to-end table with per-source candidate recall and the neural ranker, off-policy slate table with `rank_lambdarank_ipw`).
+- R11 history: new work is in small commits.

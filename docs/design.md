@@ -196,3 +196,11 @@ relevance; why time splits; what to do when the neural model loses to item-item.
 - Exposure weights did not help the ranker on the real data.
 - Four serving threads in one Python process were slower than one: the serving path is Python-bound.
 - Not built: the multi-task neural ranker with a bias tower and the position-bias simulator (section 3.4, M4 and M5).
+
+## Fix round 1 (after the first review)
+
+- **Neural ranker.** `tsr.neural_ranker`: embeddings for the categorical columns, log-scaled numerics, a shared two-layer MLP, one head per objective (click, long view; the like label is too rare in the logs to train a head on). Simpler than MMoE on purpose: two objectives that are strongly related do not need expert gating. It is compared with LightGBM in the rerun of `run_ranking`; no claim is made before that result is in.
+- **Position bias.** Implemented as the position-based click model P(click) = P(relevant) x P(examined | slot), trained jointly, ranking with the first factor. Rejected: an additive logit tower (the simulated truth is multiplicative, and with an additive tower the fit was worse in a first try on the simulator), and inverse propensity weights from the item-exposure share (they weight items, not slots). The simulator draws the logging slate from a noisy relevance score so that slot and relevance are confounded; the check is that the learned curve matches the true one and that ranking by relevance improves on slates with shuffled slots. Real logs have no slot, so the tower is off there.
+- **Candidates.** The two-tower, searched through HNSW exactly as serving does (`report.AnnSource`), is now one of three sources next to ALS and popularity. Candidate recall is reported per source so the contribution of each is visible.
+- **Serving safety.** Clicks are validated against the catalogue and bounded per user and in total; the swap route is closed without a token; a new index must resemble the old one (recall against exact search cannot catch bad vectors, since an exact search of noise is also perfect). The overlap threshold is loose (0.2) because a retrained model moves its vectors.
+- **Off-policy rows.** One function (`policy_picks`) removes already-clicked items for every policy and every slate size.

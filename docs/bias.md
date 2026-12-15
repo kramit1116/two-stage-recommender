@@ -15,7 +15,7 @@ sets share no top-50 items (`results/real/data_report.json`, `random_vs_policy_i
 - **Selection in the ranker's features.** Counts such as `u_ctr` are computed only from earlier days (`tsr.features`, tested:
   features of a day do not change when later labels change). The context `tab` carries about half of the gain, which is a context
   effect, not item relevance.
-- **Position bias.** The dataset has no slot positions, so it cannot be measured. It is not claimed to be handled.
+- **Position bias.** The dataset has no slot positions, so it cannot be measured on it. The method is tested on simulated slates with a known examination curve (`tsr.position`, `results/position_sim.json`): see the README.
 
 ## What is used
 1. A random-exposure test set, so evaluation does not reward copying the old policy.
@@ -27,4 +27,4 @@ sets share no top-50 items (`results/real/data_report.json`, `random_vs_policy_i
    the evaluated slate, so each policy is judged on a different small subset (68 to 185 users); the intervals are wide.
 
 ## What is not done
-A model of position or presentation bias (bias tower), doubly robust estimation, and any claim about online performance.
+Position bias on real traffic (needs logged slots), doubly robust estimation, and any claim about online performance.

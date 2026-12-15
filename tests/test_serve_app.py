@@ -1,0 +1,44 @@
+import numpy as np
+from fastapi.testclient import TestClient
+
+from test_serve_core import FakeUsers, world
+from tsr import serve_app
+from tsr import serve_core as sc
+
+
+def client(**kw):
+    vecs, pop, holder = world()
+    rec = sc.Recommender(holder, FakeUsers(vecs), {1: [3, 4, 5]}, pop, category=np.arange(len(pop)) % 5)
+    return TestClient(serve_app.create_app(rec, **kw)), rec
+
+
+def test_health_ready_and_recommend() -> None:
+    c, _ = client()
+    assert c.get("/healthz").json() == {"status": "ok"}
+    assert c.get("/readyz").json()["index_version"] == 1
+    r = c.get("/recommend/1?k=5").json()
+    assert len(r["items"]) == 5 and not r["cold_start"] and {"item_id", "score", "source", "why"} <= set(r["items"][0])
+    assert c.get("/recommend/1?k=5").json()["cached"] is True
+    assert c.get("/recommend/777?k=3").json()["cold_start"] is True
+
+
+def test_bad_k_is_rejected() -> None:
+    c, _ = client()
+    assert c.get("/recommend/1?k=0").status_code == 422 and c.get("/recommend/1?k=1000").status_code == 422
+
+
+def test_metrics_count_requests_stages_and_swaps() -> None:
+    c, _ = client()
+    c.get("/recommend/1")
+    c.get("/recommend/999")
+    assert c.post("/admin/swap-index?noise=0.01").json()["version"] == 2
+    text = c.get("/metrics").text
+    assert 'tsr_requests_total{outcome="ok"} 2.0' in text and "tsr_cold_start_total 1.0" in text
+    assert 'tsr_stage_seconds_count{stage="candidates"} 2.0' in text and 'tsr_index_swaps_total{result="ok"} 1.0' in text
+
+
+def test_admin_route_needs_the_token_when_one_is_set() -> None:
+    c, rec = client(admin_token="s3cret")
+    assert c.post("/admin/swap-index").status_code == 403
+    assert c.post("/admin/swap-index", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+    assert rec.holder.version == 2

@@ -125,7 +125,8 @@ def exposure_weights(train: pd.DataFrame, n_items: int, clip: float = 10.0) -> n
     share /= share.sum()
     w = 1.0 / share[train["video_id"].to_numpy()]
     w /= w.mean()
-    return np.minimum(w, clip)
+    out: np.ndarray = np.minimum(w, clip)
+    return out
 
 
 @dataclass

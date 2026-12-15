@@ -66,6 +66,8 @@ def run_baselines(t: data.Tables, s: data.Splits, ks: tuple[int, ...] = (10, 50,
         "item_item": (baselines.ItemItem, {"shrink": [5.0, 20.0, 50.0]}),
         "als": (baselines.ALS, {"factors": [16, 32], "reg": [0.1, 1.0], "alpha": [10.0, 40.0]}),
     }
+    if n_users > 10_000:  # the real data: each ALS fit is minutes in plain numpy, so the grid is smaller (stated in the README)
+        grids["als"] = (baselines.ALS, {"factors": [32], "reg": [1.0], "alpha": [10.0, 40.0], "iterations": [8]})
     out: dict[str, Any] = {"ks": list(ks), "models": {}}
     for name, (make, grid) in grids.items():
         t0 = time.time()

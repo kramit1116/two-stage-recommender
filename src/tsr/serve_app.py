@@ -46,7 +46,10 @@ def create_app(rec: Recommender, admin_token: str | None = None) -> FastAPI:
 
     @app.post("/click/{user_id}/{item_id}")
     def click(user_id: int, item_id: int) -> dict[str, str]:
-        rec.record_click(user_id, item_id)
+        try:
+            rec.record_click(user_id, item_id)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
         return {"status": "recorded"}
 
     @app.get("/healthz")

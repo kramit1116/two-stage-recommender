@@ -51,3 +51,26 @@ def test_page_user_list_history_and_click() -> None:
     assert c.get("/users?n=5").json()["users"][0] == {"user_id": 1, "history": 3}
     assert c.get("/history/1").json()["recent"] == [3, 4, 5]
     assert c.post("/click/1/9").json() == {"status": "recorded"} and rec.histories[1][-1] == 9
+
+
+def test_click_with_an_unknown_item_is_refused_and_the_user_keeps_working() -> None:
+    c, rec = client()
+    n = rec.holder.current()[1].shape[0]
+    for bad in (n, 999999, -1):
+        assert c.post(f"/click/1/{bad}").status_code == 422
+    assert c.post("/click/-5/3").status_code == 422
+    assert rec.histories[1] == [3, 4, 5]
+    assert c.get("/recommend/1?k=5").status_code == 200
+    assert c.post(f"/click/1/{n - 1}").status_code == 200
+
+
+def test_history_per_user_and_number_of_users_are_bounded() -> None:
+    vecs, pop, holder = world()
+    rec = sc.Recommender(holder, FakeUsers(vecs), {}, pop, max_history=5, max_users=3)
+    c = TestClient(serve_app.create_app(rec))
+    for i in range(12):
+        assert c.post(f"/click/1/{i}").status_code == 200
+    assert rec.histories[1] == [7, 8, 9, 10, 11]
+    assert c.post("/click/2/1").status_code == 200 and c.post("/click/3/1").status_code == 200
+    assert c.post("/click/4/1").status_code == 422 and 4 not in rec.histories
+    assert c.post("/click/2/9").status_code == 200  # a known user is still served when the table is full

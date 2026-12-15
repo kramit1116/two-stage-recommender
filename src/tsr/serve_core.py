@@ -139,17 +139,31 @@ class Recommender:
         n_ann: int = 100,
         n_item_item: int = 50,
         n_pop: int = 30,
+        max_history: int = 200,
+        max_users: int = 1_000_000,
     ) -> None:
         self.holder, self.user_model, self.histories = holder, user_model, histories
         self.popularity, self.item_item, self.ranker, self.category = popularity, item_item, ranker, category
         self.budgets, self.cache, self.clock = budgets or Budgets(), cache or TTLCache(), clock
         self.n_ann, self.n_item_item, self.n_pop = n_ann, n_item_item, n_pop
+        self.max_history, self.max_users = max_history, max_users
         self.pop_order = np.argsort(-popularity, kind="stable")
         self.stage_hook: Callable[[str], None] | None = None  # tests and metrics observe stages here
 
     def record_click(self, user_id: int, item_id: int) -> None:
-        """New history invalidates what was cached for the user."""
-        self.histories.setdefault(user_id, []).append(item_id)
+        """Append a click to the user's history. Raises ValueError for an item that is not in the index (it would break every
+        later request of that user), a negative user id, or a new user when the table of users is full. The history keeps the
+        last `max_history` clicks (the models read fewer), so memory per user is bounded. New history invalidates the cache."""
+        n_items = self.holder.current()[1].shape[0]
+        if not 0 <= item_id < n_items:
+            raise ValueError(f"item {item_id} is not in the catalogue (0 to {n_items - 1})")
+        if user_id < 0:
+            raise ValueError("user id must not be negative")
+        if user_id not in self.histories and len(self.histories) >= self.max_users:
+            raise ValueError("too many users")
+        hist = self.histories.setdefault(user_id, [])
+        hist.append(item_id)
+        del hist[: -self.max_history]
         self.cache.drop_user(user_id)
 
     def _stage(self, name: str) -> None:

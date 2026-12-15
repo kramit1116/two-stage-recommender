@@ -18,9 +18,14 @@ WORK = Path(os.environ.get("TSR_WORK", "/kaggle/working"))
 OUT = WORK / "out"
 OUT.mkdir(parents=True, exist_ok=True)
 steps: dict[str, dict] = {}
+# Steps to run, comma separated; empty means all. The 2026-12-15 rerun asks only for "ranking": the other results were already
+# collected and their code did not change (ranking now also trains the two-tower and uses it as a candidate source).
+ONLY = {x for x in os.environ.get("TSR_ONLY", "ranking").split(",") if x}
 
 
 def sh(name: str, *cmd: str, cwd: Path | None = None, check: bool = True) -> str:
+    if ONLY and name in {"report", "baselines", "retrieval", "index-bench"} and name not in ONLY:
+        return ""
     print("+", " ".join(cmd), flush=True)
     t0 = time.time()
     done = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
@@ -49,6 +54,6 @@ sh("report", py, "-m", "tsr.cli", "report", *mode, "--out", str(OUT / "data_repo
 sh("baselines", py, "-m", "tsr.cli", "baselines", *mode, "--out", str(OUT / "baselines.json"), cwd=repo, check=False)
 sh("install-models", py, "-m", "pip", "install", "-q", "-e", ".[models]", cwd=repo, check=False)
 sh("retrieval", py, "-m", "tsr.cli", "retrieval", *mode, "--epochs", "6", "--out", str(OUT / "retrieval.json"), cwd=repo, check=False)
-sh("ranking", py, "-m", "tsr.cli", "ranking", *mode, "--eval-users", "3000", "--rounds", "300", "--threads", str(os.cpu_count() or 1), "--out", str(OUT / "ranking.json"), cwd=repo, check=False)
+sh("ranking", py, "-m", "tsr.cli", "ranking", *mode, "--eval-users", "3000", "--rounds", "300", "--tower-epochs", "6", "--threads", str(os.cpu_count() or 1), "--out", str(OUT / "ranking.json"), cwd=repo, check=False)
 sh("index-bench", py, "-m", "tsr.cli", "index-bench", "--items", "1000000", "--out", str(OUT / "index_bench_1m.json"), cwd=repo, check=False)
 print("done", flush=True)

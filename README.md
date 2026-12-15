@@ -97,7 +97,7 @@ Click value of the top-10 slate, estimated only on the users whose logged random
 Read with care: each row is estimated on a different, small set of matches, the intervals overlap, and the replay estimate is
 conditional on the logged video being in the slate. It does not show that popularity beats the rankers; it shows that this
 data cannot separate the policies. The logging propensity is 1 / pool size only for the random-exposure rows
-(`src/tsr/offpolicy.py` explains the assumption); IPS on the first slot is far noisier (match counts of 6 to 25).
+(`src/tsr/offpolicy.py` explains the assumption); IPS on the first slot is far noisier (match counts of 4 to 26).
 
 ### Position bias, on simulated slates (`results/position_sim.json`)
 

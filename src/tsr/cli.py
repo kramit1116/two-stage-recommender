@@ -27,6 +27,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("download", help="download the archive from zenodo, verify its md5 and unpack it")
     d.add_argument("--out", default="data/raw")
+    ps = sub.add_parser("position-sim", help="position-bias tower on simulated slates with a known curve")
+    ps.add_argument("--out", required=True)
     ib = sub.add_parser("index-bench", help="HNSW recall and latency on a synthetic catalogue of N items")
     ib.add_argument("--items", type=int, default=1_000_000)
     ib.add_argument("--out", required=True)
@@ -51,6 +53,10 @@ def main(argv: list[str] | None = None) -> int:
         with tarfile.open(Path(a.out) / rec["file"]) as tf:
             tf.extractall(a.out, filter="data")
         print(json.dumps(rec))
+        return 0
+    if a.cmd == "position-sim":
+        report.write(Path(a.out), {"environment": report.environment({"data": "simulated slates"}), **report.position_experiment()})
+        print("wrote", a.out)
         return 0
     if a.cmd == "index-bench":
         report.write(Path(a.out), {"environment": report.environment(), **report.index_benchmark(a.items)})

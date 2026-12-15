@@ -279,3 +279,38 @@ def run_ranking(
     out["off_policy_test_random"] = {"pool_size": pool, "users": int(len(users)), "policies": policies,
                                      "log_vs_random": offpolicy.policy_gap_naive_vs_random(full, s.test_random)}  # fmt: skip
     return out
+
+
+def position_experiment(seeds: tuple[int, ...] = (0, 1, 2), eta: float = 1.0, n_train: int = 6000) -> dict[str, Any]:
+    """Simulated slates with a known examination curve: does the position tower recover it, and does it rank relevance better?
+
+    Evaluation uses slates with shuffled slots (no confounding): AUC of the model score for "this shown item is in the more
+    relevant half", with and without the tower. Synthetic data; the curve is ours, so the recovery is a check of the method.
+    """
+    from sklearn.metrics import roc_auc_score
+
+    from tsr import position
+    from tsr.neural_ranker import NeuralConfig, NeuralRanker
+
+    runs = []
+    for seed in seeds:
+        cfg = position.PositionSim(eta=eta, seed=seed)
+        X, ev, _ = position.simulate(cfg, n_train)
+        Xv, evv, _ = position.simulate(cfg, n_train // 4)
+        Xt, _, p_rel = position.simulate(cfg, 3000, random_slots=True)
+        truth = (p_rel > np.median(p_rel)).astype(int)
+        nc = NeuralConfig(epochs=40, hidden=32, lr=5e-3, seed=seed)
+        with_tower = NeuralRanker(nc).fit(X, ev, Xv, evv)
+        without = NeuralRanker(nc).fit(X, ev.drop(columns="position"), Xv, evv.drop(columns="position"))
+        curve = with_tower.exam_curve()
+        assert curve is not None
+        true = position.true_exam(cfg.slate, eta)
+        runs.append({
+            "seed": seed,
+            "true_curve": [round(float(x), 3) for x in true],
+            "recovered_curve": [round(float(x), 3) for x in curve[: cfg.slate]],
+            "max_abs_curve_error": round(float(np.abs(curve[: cfg.slate] - true).max()), 3),
+            "auc_relevance_with_tower": round(float(roc_auc_score(truth, with_tower.score(Xt))), 4),
+            "auc_relevance_without_tower": round(float(roc_auc_score(truth, without.score(Xt))), 4),
+        })  # fmt: skip
+    return {"synthetic": True, "eta": eta, "train_requests": n_train, "slate": 10, "runs": runs}

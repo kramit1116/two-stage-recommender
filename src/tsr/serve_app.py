@@ -69,10 +69,12 @@ def create_app(
         return {"status": "ready", "index_version": version, "items": int(vectors.shape[0])}
 
     @app.get("/recommend/{user_id}")
-    def recommend(user_id: int, k: int = Query(10, ge=1, le=100)) -> dict[str, Any]:
+    def recommend(
+        user_id: int, k: int = Query(10, ge=1, le=100), tab: int = Query(0, ge=0, le=20), hour: int = Query(12, ge=0, le=23)
+    ) -> dict[str, Any]:
         t0 = time.perf_counter()
         try:
-            r = rec.recommend(user_id, k)
+            r = rec.recommend(user_id, k, tab, hour)
         except Exception:
             requests.labels("error").inc()
             log.exception("recommend failed")
@@ -84,7 +86,8 @@ def create_app(
         requests.labels("cached" if r.cached else "ok").inc()
         degraded.inc(1 if r.degraded else 0)
         cold.inc(1 if r.cold_start else 0)
-        log.info(json.dumps({"event": "recommend", "user": user_id, "k": k, "ms": round((time.perf_counter() - t0) * 1000, 2),
+        log.info(json.dumps({"event": "recommend", "user": user_id, "k": k, "tab": tab, "hour": hour,
+                             "ms": round((time.perf_counter() - t0) * 1000, 2),
                              "cold": r.cold_start, "degraded": r.degraded, "cached": r.cached, "index": r.index_version}))  # fmt: skip
         return {
             "user_id": r.user_id, "cold_start": r.cold_start, "degraded": r.degraded, "cached": r.cached,

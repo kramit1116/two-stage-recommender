@@ -80,7 +80,7 @@ def test_cache_entry_expires() -> None:
 
 def test_slow_ranker_is_cut_and_the_response_says_so() -> None:
     clock = Clock()
-    slow = lambda u, items, h: (setattr(clock, "t", clock.t + 0.08), np.arange(len(items), dtype=float))[1]  # noqa: E731
+    slow = lambda u, items, h, tab, hour: (setattr(clock, "t", clock.t + 0.08), np.arange(len(items), dtype=float))[1]  # noqa: E731
     rec, *_ = make(ranker=slow, clock=clock)
     rec.budgets = sc.Budgets(total=50)
     # the first request has time: the slow ranker runs, but it overran its budget, so the answer is marked and not cached
@@ -98,7 +98,7 @@ def test_slow_ranker_is_cut_and_the_response_says_so() -> None:
 
 def test_ranker_decides_the_order_and_explains() -> None:
     vecs, pop, holder = world()
-    reverse = lambda u, items, h: -items.astype(float)  # noqa: E731
+    reverse = lambda u, items, h, tab, hour: -items.astype(float)  # noqa: E731
     rec = sc.Recommender(holder, FakeUsers(vecs), {1: [3, 4, 5]}, pop, ranker=reverse)  # no category: no diversity step
     r = rec.recommend(1, 10)
     assert [i.item_id for i in r.items] == sorted(i.item_id for i in r.items)
@@ -164,3 +164,17 @@ def test_swap_accepts_slightly_moved_vectors_and_refuses_noise() -> None:
     with pytest.raises(ValueError, match="unrelated"):
         holder.swap(moved(100.0))
     assert holder.version == 2
+
+
+def test_the_request_context_reaches_the_ranker_and_is_part_of_the_cache_key() -> None:
+    seen: list[tuple[int, int]] = []
+
+    def ranker(u, items, h, tab, hour):
+        seen.append((tab, hour))
+        return np.arange(len(items), dtype=float)
+
+    rec, *_ = make(ranker=ranker)
+    rec.recommend(1, k=5, tab=2, hour=21)
+    assert seen == [(2, 21)]
+    assert rec.recommend(1, k=5, tab=2, hour=21).cached and len(seen) == 1
+    assert not rec.recommend(1, k=5, tab=0, hour=21).cached and seen[-1] == (0, 21)

@@ -49,10 +49,10 @@ def build(t: data.Tables, s: data.Splits, epochs: int = 4, rounds: int = 80, ser
     r = ranker.Ranker(ranker.RankerConfig(rounds=rounds, min_data_in_leaf=20)).fit(fb.frame(s.train), s.train, fb.frame(s.val), s.val)
     date = serve_date or int(s.test_random["date"].min())
 
-    def rank(user_id: int, items: np.ndarray, history: list[int]) -> np.ndarray:
+    def rank(user_id: int, items: np.ndarray, history: list[int], tab: int, hour: int) -> np.ndarray:
         if user_id >= n_users:  # a user the feature store has never seen: keep the candidate order (equal scores)
             return np.zeros(len(items))
-        return r.score(fb.candidates(np.array([user_id]), items, date))
+        return r.score(fb.candidates(np.array([user_id]), items, date, tab=tab, hour=hour))
 
     histories = {int(u): [int(i) for i in row if i != n_items] for u, row in enumerate(retr.histories)}
     category = enc.category

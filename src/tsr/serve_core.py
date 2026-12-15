@@ -26,7 +26,7 @@ class UserModel(Protocol):
 
 
 class Scorer(Protocol):
-    def __call__(self, user_id: int, items: np.ndarray, history: list[int]) -> np.ndarray: ...
+    def __call__(self, user_id: int, items: np.ndarray, history: list[int], tab: int, hour: int) -> np.ndarray: ...
 
 
 @dataclass
@@ -188,7 +188,7 @@ class Recommender:
         if self.stage_hook:
             self.stage_hook(name)
 
-    def recommend(self, user_id: int, k: int = 10) -> Response:
+    def recommend(self, user_id: int, k: int = 10, tab: int = 0, hour: int = 12) -> Response:
         t0 = self.clock()
         timings: dict[str, float] = {}
         degraded: list[str] = []
@@ -199,7 +199,7 @@ class Recommender:
             return now
 
         index, vectors, version = self.holder.current()
-        key = (user_id, k, version, len(self.histories.get(user_id, ())))
+        key = (user_id, k, version, len(self.histories.get(user_id, ())), tab, hour)
         self._stage("cache")
         hit = self.cache.get(key)
         t = lap("cache", t0)
@@ -245,7 +245,7 @@ class Recommender:
                 degraded.append("ranking: skipped, no time left; candidate order kept")
             else:
                 ids_arr = np.array([it.item_id for it in items])
-                scores = self.ranker(user_id, ids_arr, history)
+                scores = self.ranker(user_id, ids_arr, history, tab, hour)
                 if (self.clock() - t) * 1000 > self.budgets.features + self.budgets.ranking:
                     degraded.append("ranking: over budget; result kept")
                 for it, s in zip(items, scores, strict=True):

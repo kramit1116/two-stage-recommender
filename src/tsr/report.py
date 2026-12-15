@@ -66,7 +66,7 @@ def run_baselines(t: data.Tables, s: data.Splits, ks: tuple[int, ...] = (10, 50,
         "item_item": (baselines.ItemItem, {"shrink": [5.0, 20.0, 50.0]}),
         "als": (baselines.ALS, {"factors": [16, 32], "reg": [0.1, 1.0], "alpha": [10.0, 40.0]}),
     }
-    if n_users > 10_000:  # the real data: each ALS fit is minutes in plain numpy, so the grid is smaller (stated in the README)
+    if n_users > 10_000:  # the real data: each ALS fit is minutes in plain numpy, so the grid is smaller (stated in the README, Limitations)
         grids["als"] = (baselines.ALS, {"factors": [32], "reg": [1.0], "alpha": [10.0, 40.0], "iterations": [8]})
     out: dict[str, Any] = {"ks": list(ks), "models": {}}
     for name, (make, grid) in grids.items():
@@ -180,6 +180,17 @@ def index_benchmark(n: int, dim: int = 32, queries: int = 500, efs: tuple[int, .
             "rows": ix.recall_vs_exact(idx, v, q, 50, list(efs))}  # fmt: skip
 
 
+def policy_picks(score: Any, users: np.ndarray, seen: dict[int, set[int]], k: int) -> np.ndarray:
+    """The k items a policy would show each user: best scores first, with what the user already clicked removed.
+    Every off-policy row (top 1 and top 10) uses this, so the systems are compared under the same rule."""
+    picks = []
+    for u in users:
+        row = np.array(score(np.array([u]))[0], dtype=float, copy=True)
+        row[list(seen.get(int(u), ()))] = -np.inf
+        picks.append(evaluate.top_k(row[None], k)[0])
+    return np.array(picks)
+
+
 def run_ranking(
     t: data.Tables,
     s: data.Splits,
@@ -255,15 +266,10 @@ def run_ranking(
     policies: dict[str, Any] = {}
     for name, fn in systems.items():
         def top1(us: np.ndarray, fn: Any = fn) -> np.ndarray:
-            picks = []
-            for u in us:
-                row = np.array(fn(np.array([u]))[0], dtype=float, copy=True)
-                row[list(seen.get(int(u), ()))] = -np.inf  # a policy does not re-show what the user already clicked
-                picks.append(int(np.argmax(row)))
-            return np.array(picks)
+            return policy_picks(fn, us, seen, 1)[:, 0]
 
         def top10(us: np.ndarray, fn: Any = fn) -> np.ndarray:
-            return np.array([evaluate.top_k(np.asarray(fn(np.array([u])), dtype=float), 10)[0] for u in us])
+            return policy_picks(fn, us, seen, 10)
 
         policies[name] = {
             "top1": offpolicy.estimate(test, top1, pool),

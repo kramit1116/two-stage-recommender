@@ -92,3 +92,13 @@ def test_rerank_scores_only_candidates_and_plugs_into_evaluation(world) -> None:
     test = s.test_random[s.test_random["user_id"].isin(users)]
     ev = evaluate.run(lambda us: scores[: len(us)] if len(us) == len(users) else scores, test, s.train, n_items, ks=(10,))
     assert 0.0 <= ev.per_user["recall@10"].mean() <= 1.0
+
+
+def test_policy_picks_never_show_an_item_the_user_already_clicked() -> None:
+    from tsr import report
+
+    scores = np.array([[0.9, 0.8, 0.7, 0.6, 0.5], [0.1, 0.2, 0.3, 0.4, 0.5]])
+    seen = {0: {0, 1}, 1: set()}
+    picks = report.policy_picks(lambda us: scores[[int(u) for u in us]], np.array([0, 1]), seen, 2)
+    assert picks[0].tolist() == [2, 3] and picks[1].tolist() == [4, 3]
+    assert report.policy_picks(lambda us: scores[[int(u) for u in us]], np.array([0]), seen, 1)[0, 0] == 2

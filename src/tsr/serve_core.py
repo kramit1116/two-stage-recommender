@@ -86,7 +86,7 @@ class IndexHolder:
     def swap(self, vectors: np.ndarray, min_recall: float = 0.9, probe: int = 50, min_overlap: float = 0.2) -> dict[str, Any]:
         """Build in the background (here: in the caller's thread), check the new index, then replace.
 
-        Checks: same dimension, not far fewer items, ANN recall against exact search on the *new* vectors (catches a broken
+        Checks: same dimension, not fewer items (histories keep old ids), ANN recall against exact search on the *new* vectors (catches a broken
         graph), and neighbourhood overlap with the *old* index (catches broken vectors, which exact search cannot see: an
         index of noise is a perfect index of noise). Overlap is the mean share of an item's 10 nearest neighbours that the
         old and the new index agree on, for probe items present in both. A retrained model moves vectors, so the default
@@ -95,7 +95,7 @@ class IndexHolder:
         old_n = self._vectors.shape[0]
         if vectors.shape[1] != self._vectors.shape[1]:
             raise ValueError("embedding dimension changed")
-        if vectors.shape[0] < 0.5 * old_n:
+        if vectors.shape[0] < old_n:
             raise ValueError(f"new index has {vectors.shape[0]} items, the old one {old_n}: refusing")
         new = HNSWIndex(vectors, **self.kw)
         rng = np.random.default_rng(0)

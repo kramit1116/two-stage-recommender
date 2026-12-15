@@ -122,6 +122,13 @@ def test_swap_refuses_a_bad_index_and_keeps_serving() -> None:
     assert holder.version == 1
 
 
+def test_swap_refuses_even_a_slightly_smaller_catalogue() -> None:
+    vecs, _, holder = world()
+    with pytest.raises(ValueError, match="refusing"):
+        holder.swap(vecs[: len(vecs) - 1])  # ids >= new size would still sit in user histories
+    assert holder.version == 1 and holder.current()[1].shape[0] == len(vecs)
+
+
 def test_queries_during_repeated_swaps_never_fail() -> None:
     rec, vecs, *_ = make()
     errors: list[BaseException] = []

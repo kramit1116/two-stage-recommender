@@ -51,43 +51,48 @@ Everything below is read from `results/real/` (Kaggle CPU kernel `kaggle/real`, 
 
 ### End to end (candidates, then LightGBM), test_random, 3,000 users, recall@50
 
-**Pending rerun.** The numbers below are from the earlier run (`results/real/ranking.json`, commit a8a73bb): the candidates were the
-union of **ALS and popularity only**; the two-tower did not feed the ranker, so this table does not measure the two-tower
-followed by a ranker. The code now uses the two-tower (through HNSW), ALS and popularity, adds the neural multi-task ranker and
-the recall of each source; the rerun is submitted and these rows will be replaced by it.
+Rerun of 2026-12-15 (`results/real/ranking.json`, commit 9378276, KuaiRand-Pure, Kaggle CPU). The candidates are the union of the
+two-tower (through HNSW), ALS and popularity, 100 from each; 95% intervals are user bootstrap intervals on recall@50.
 
 | System | recall@50 | ndcg@10 |
 |---|---|---|
-| Popularity | 0.0112 | 0.0027 |
-| ALS | 0.0151 | 0.0027 |
-| Candidates, LightGBM binary | 0.0125 | 0.0026 |
-| Candidates, LightGBM binary with exposure weights | 0.0112 | 0.0023 |
-| Candidates, LightGBM lambdarank | 0.0127 | 0.0029 |
-| Candidates, LightGBM lambdarank with exposure weights | 0.0122 | 0.0025 |
+| Popularity | 0.0112 (0.0093 to 0.0134) | 0.0027 |
+| ALS | 0.0151 (0.0124 to 0.0178) | 0.0027 |
+| Two-tower (HNSW) | 0.0149 (0.0121 to 0.0179) | 0.0031 |
+| Candidates, LightGBM binary | 0.0134 (0.0109 to 0.0161) | 0.0025 |
+| Candidates, LightGBM binary with exposure weights | 0.0105 (0.0086 to 0.0126) | 0.0024 |
+| Candidates, LightGBM lambdarank | 0.0127 (0.0104 to 0.0153) | 0.0027 |
+| Candidates, LightGBM lambdarank with exposure weights | 0.0115 (0.0094 to 0.0138) | 0.0024 |
+| Candidates, neural multi-task ranker | 0.0116 (0.0095 to 0.0139) | 0.0028 |
 
-The candidate generator reaches only 4.25% recall over the union of sources at 100 per source, and the rankers do not
-beat ALS. The ranker is not the bottleneck: the features it sees are mostly counts and the context `tab`
-(`feature_importance_top10` in `results/real/ranking.json`: `tab` carries 50% of the gain).
+Recall of the candidate union is 5.24% at 100 per source; by source it is 2.72% for the two-tower, 2.57% for ALS and 2.22% for
+popularity. None of the rankers beats ALS or the two-tower used alone: paired against ALS, the binary and lambdarank rankers are
+not significantly different (the intervals include zero), while popularity, the exposure-weighted binary ranker, the exposure-weighted
+lambdarank and the neural ranker are significantly lower (`paired_vs_als_recall@50`). The two-tower alone is level with ALS
+(difference -0.0002, interval -0.0033 to 0.0028). So in this experiment a second stage did not improve recall over a good first
+stage. The ranker is not the only limit: the features it sees are mostly counts and the context `tab`
+(`feature_importance_top10` in `results/real/ranking.json`: `tab` carries about 50% of the gain), and the candidate pool is small.
 Per-impression AUC of the binary ranker is 0.683 on test_random and 0.753 on test_standard; lambdarank is worse in AUC
 (0.569) but better in per-user AUC (0.583 vs 0.570), which is what ranking needs. These are AUC on impressions the logging
 policy chose to show, so they are not comparable with recall above.
 
 ### Off-policy estimate of a top-10 slate (replay on random logs)
 
-**Pending rerun.** These rows were computed before a fix: popularity and ALS slates were not stripped of items the user had
-already clicked, while the ranker slates were, so the rows were not like for like. All policies now use the same rule
-(`report.policy_picks`, tested); the rerun will replace this table. The `lambdarank_ipw` variant is in `ranking.json` and will be in
-the new table.
+All policies use the same rule (`report.policy_picks`, tested): items the user already clicked in training are removed from every
+slate. Rerun of 2026-12-15, same file as above.
 
 Click value of the top-10 slate, estimated only on the users whose logged random video falls inside the slate:
 
 | Policy | click value | matches |
 |---|---|---|
-| Popularity | 0.445 (0.367 to 0.534) | 146 |
-| ALS | 0.529 (0.405 to 0.644) | 68 |
-| LightGBM binary | 0.341 (0.276 to 0.411) | 185 |
-| LightGBM binary, exposure weights | 0.365 (0.289 to 0.438) | 167 |
-| LightGBM lambdarank | 0.356 (0.277 to 0.429) | 180 |
+| Popularity | 0.440 (0.361 to 0.519) | 166 |
+| ALS | 0.511 (0.425 to 0.598) | 135 |
+| Two-tower (HNSW) | 0.436 (0.352 to 0.519) | 140 |
+| LightGBM binary | 0.339 (0.267 to 0.410) | 177 |
+| LightGBM binary, exposure weights | 0.371 (0.299 to 0.441) | 170 |
+| LightGBM lambdarank | 0.332 (0.256 to 0.397) | 190 |
+| LightGBM lambdarank, exposure weights | 0.364 (0.294 to 0.435) | 173 |
+| Neural multi-task ranker | 0.357 (0.286 to 0.429) | 185 |
 
 Read with care: each row is estimated on a different, small set of matches, the intervals overlap, and the replay estimate is
 conditional on the logged video being in the slate. It does not show that popularity beats the rankers; it shows that this

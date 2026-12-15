@@ -62,7 +62,8 @@ def recall_vs_exact(index: HNSWIndex, vectors: np.ndarray, queries: np.ndarray, 
         hits = [len(set(g.tolist()) & set(t.tolist())) / k for g, t in zip(got, truth, strict=True)]
         rows.append(
             {
-                "ef": ef, "k": k, "recall_vs_exact": round(float(np.mean(hits)), 4), "p50_ms": round(float(np.percentile(lat, 50)), 3),
+                "ef": ef, "ef_effective": max(ef, k),
+                "k": k, "recall_vs_exact": round(float(np.mean(hits)), 4), "p50_ms": round(float(np.percentile(lat, 50)), 3),
                 "p95_ms": round(float(np.percentile(lat, 95)), 3), "qps_single_thread": round(len(queries) / wall, 1),
             }
         )  # fmt: skip

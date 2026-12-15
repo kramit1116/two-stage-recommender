@@ -42,3 +42,12 @@ def test_admin_route_needs_the_token_when_one_is_set() -> None:
     assert c.post("/admin/swap-index").status_code == 403
     assert c.post("/admin/swap-index", headers={"Authorization": "Bearer s3cret"}).status_code == 200
     assert rec.holder.version == 2
+
+
+def test_page_user_list_history_and_click() -> None:
+    c, rec = client()
+    page = c.get("/")
+    assert page.status_code == 200 and "Recommender inspector" in page.text and "<html lang=\"en\">" in page.text
+    assert c.get("/users?n=5").json()["users"][0] == {"user_id": 1, "history": 3}
+    assert c.get("/history/1").json()["recent"] == [3, 4, 5]
+    assert c.post("/click/1/9").json() == {"status": "recorded"} and rec.histories[1][-1] == 9

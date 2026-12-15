@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi.responses import HTMLResponse
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
 
 from tsr.serve_core import Recommender
@@ -25,6 +27,27 @@ def create_app(rec: Recommender, admin_token: str | None = None) -> FastAPI:
     degraded = Counter("tsr_degraded_total", "responses with a stage cut short or skipped", registry=reg)
     cold = Counter("tsr_cold_start_total", "responses for users without history", registry=reg)
     swaps = Counter("tsr_index_swaps_total", "index swaps", ["result"], registry=reg)
+
+    page = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/", response_class=HTMLResponse)
+    def home() -> str:
+        return page
+
+    @app.get("/users")
+    def users(n: int = Query(40, ge=1, le=200)) -> dict[str, Any]:
+        """A few users with history, for the demo picker. Only ids and history length are shown."""
+        warm = [(u, len(h)) for u, h in rec.histories.items() if h][:n]
+        return {"users": [{"user_id": u, "history": c} for u, c in warm]}
+
+    @app.get("/history/{user_id}")
+    def history(user_id: int) -> dict[str, Any]:
+        return {"user_id": user_id, "recent": list(rec.histories.get(user_id, ()))[-12:]}
+
+    @app.post("/click/{user_id}/{item_id}")
+    def click(user_id: int, item_id: int) -> dict[str, str]:
+        rec.record_click(user_id, item_id)
+        return {"status": "recorded"}
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

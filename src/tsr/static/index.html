@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recommender inspector</title>
+<style>
+:root{--bg:#f6f5f2;--panel:#fff;--ink:#1d2024;--mute:#5b626b;--line:#d9d6cf;--accent:#0b5c6b;--accent-ink:#fff;--warn:#8a4b00;--warn-bg:#fbf0dc;--focus:#0b5c6b;--ann:#0b5c6b;--ii:#6b4d0b;--pop:#555}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--panel:#1d2024;--ink:#e8e6e1;--mute:#a2a8b0;--line:#33383e;--accent:#6bc3d3;--accent-ink:#06262c;--warn:#f0c37a;--warn-bg:#3a2d12;--focus:#6bc3d3;--ann:#6bc3d3;--ii:#e0b866;--pop:#a9a9a9}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:20px 16px 8px;max-width:1100px;margin:0 auto}
+h1{font-size:1.25rem;margin:0 0 2px;font-weight:650}
+header p{margin:0;color:var(--mute);font-size:.9rem}
+main{max-width:1100px;margin:0 auto;padding:8px 16px 40px;display:grid;gap:16px;grid-template-columns:300px 1fr}
+@media (max-width:820px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:14px 16px}
+h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 10px;font-weight:600}
+label{display:block;font-size:.85rem;color:var(--mute);margin-bottom:4px}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+button{padding:8px 12px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);border-radius:4px;cursor:pointer}
+button.quiet{background:transparent;color:var(--accent)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 0;padding:0;list-style:none}
+.chips li{border:1px solid var(--line);border-radius:3px;padding:1px 7px;font-size:.8rem;font-variant-numeric:tabular-nums}
+ol.items{list-style:none;margin:0;padding:0}
+ol.items li{display:grid;grid-template-columns:2.2rem 1fr auto;gap:4px 12px;padding:10px 0;border-top:1px solid var(--line)}
+ol.items li:first-child{border-top:0}
+.rank{color:var(--mute);font-variant-numeric:tabular-nums}
+.title{font-weight:600}
+.why{grid-column:2/4;color:var(--mute);font-size:.85rem}
+.src{font-size:.75rem;border:1px solid currentColor;border-radius:3px;padding:0 6px;align-self:start;white-space:nowrap}
+.src.ann{color:var(--ann)}.src.item_item{color:var(--ii)}.src.popularity{color:var(--pop)}
+.note{background:var(--warn-bg);color:var(--warn);border-radius:4px;padding:8px 10px;font-size:.9rem;margin-bottom:10px}
+.timing{color:var(--mute);font-size:.85rem;margin-top:10px;font-variant-numeric:tabular-nums}
+.empty{color:var(--mute);padding:20px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Recommender inspector</h1>
+  <p>Pick a user to see what the two-stage pipeline recommends and which stage found each video.</p>
+</header>
+<main>
+  <section aria-labelledby="who">
+    <h2 id="who">User</h2>
+    <label for="user">User id</label>
+    <input id="user" list="users" inputmode="numeric" autocomplete="off" placeholder="for example 12">
+    <datalist id="users"></datalist>
+    <div class="row">
+      <button id="go" type="button">Show recommendations</button>
+      <button id="cold" type="button" class="quiet">Unknown user</button>
+    </div>
+    <h2 style="margin-top:18px">Recent clicks</h2>
+    <ul class="chips" id="hist" aria-live="polite"><li>none selected</li></ul>
+  </section>
+  <section aria-labelledby="out" aria-live="polite">
+    <h2 id="out">Recommendations</h2>
+    <div id="state" class="empty">Choose a user to begin.</div>
+    <ol class="items" id="items" hidden></ol>
+    <div class="timing" id="timing"></div>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const sources={ann:"Embedding search",item_item:"Often clicked together",popularity:"Popular"};
+function why(it){
+  const w=it.why||{},p=[];
+  if(w.ann&&w.ann.similarity!==undefined)p.push("similarity to the user vector "+w.ann.similarity);
+  if(w.item_item&&w.item_item.co_occurrence!==undefined)p.push("co-click strength "+w.item_item.co_occurrence);
+  if(w.popularity)p.push("recently popular");
+  if(w.rank_score!==undefined)p.push("ranker score "+w.rank_score);
+  return p.join(" · ");
+}
+async function load(id){
+  $("state").hidden=false;$("state").className="empty";$("state").textContent="Loading…";$("items").hidden=true;
+  try{
+    const [r,h]=await Promise.all([fetch("/recommend/"+id+"?k=10"),fetch("/history/"+id)]);
+    if(!r.ok)throw new Error("The service answered "+r.status);
+    const d=await r.json(),hh=await h.json();
+    $("hist").replaceChildren(...(hh.recent.length?hh.recent.map(v=>{const li=document.createElement("li");li.textContent="video "+v;return li}):[Object.assign(document.createElement("li"),{textContent:"no history"})]));
+    const ol=$("items");ol.replaceChildren();
+    d.items.forEach((it,i)=>{
+      const li=document.createElement("li");
+      li.innerHTML='<span class="rank"></span><span class="title"></span><span class="src"></span><span class="why"></span>';
+      li.children[0].textContent=i+1;li.children[1].textContent="Video "+it.item_id;
+      const s=li.children[2];s.textContent=sources[it.source]||it.source;s.classList.add(it.source);
+      li.children[3].textContent=why(it);ol.append(li);
+    });
+    const st=$("state");st.replaceChildren();st.className="";st.hidden=!(d.cold_start||d.degraded.length);
+    if(d.cold_start){const n=document.createElement("div");n.className="note";n.textContent="No click history: popular videos are shown until the user has some.";st.append(n)}
+    d.degraded.forEach(t=>{const n=document.createElement("div");n.className="note";n.textContent="Degraded: "+t;st.append(n)});
+    ol.hidden=false;
+    const t=d.timings_ms;
+    $("timing").textContent=(d.cached?"from cache · ":"")+"total "+t.total+" ms (candidates "+(t.candidates??"-")+", ranking "+(t.ranking??"-")+") · index version "+d.index_version;
+  }catch(e){$("state").hidden=false;$("state").className="note";$("state").textContent="Could not load: "+e.message}
+}
+$("go").onclick=()=>{const v=$("user").value.trim();if(/^\d+$/.test(v))load(v);else{$("state").hidden=false;$("state").className="note";$("state").textContent="Enter a numeric user id."}};
+$("user").addEventListener("keydown",e=>{if(e.key==="Enter")$("go").click()});
+$("cold").onclick=()=>{$("user").value="9999999";load("9999999")};
+fetch("/users?n=40").then(r=>r.json()).then(d=>{$("users").replaceChildren(...d.users.map(u=>Object.assign(document.createElement("option"),{value:u.user_id,label:u.history+" clicks"})));if(d.users[0]){$("user").value=d.users[0].user_id;load(d.users[0].user_id)}}).catch(()=>{});
+</script>
+</body>
+</html>

@@ -180,6 +180,27 @@ def index_benchmark(n: int, dim: int = 32, queries: int = 500, efs: tuple[int, .
             "rows": ix.recall_vs_exact(idx, v, q, 50, list(efs))}  # fmt: skip
 
 
+class AnnSource:
+    """Candidate source from the two-tower: the `n` nearest items of the user vector in an HNSW index (what serving does).
+    `score(users)` gives a (users, items) matrix with the similarity of those items and -inf elsewhere, so it can be used
+    wherever a baseline's `score` is used. `n` is larger than the share kept later, so removing seen items leaves enough."""
+
+    def __init__(self, retr: Any, n: int, ef: int = 200) -> None:
+        from tsr import index as ix
+
+        self.retr, self.n = retr, n
+        self.items = retr.item_embeddings()
+        self.index = ix.HNSWIndex(self.items, ef=max(ef, n))
+
+    def score(self, users: np.ndarray) -> np.ndarray:
+        ids, sims = self.index.search(self.retr.user_embeddings(users), self.n)
+        out = np.full((len(users), len(self.items)), -np.inf)
+        for r in range(len(users)):
+            ok = ids[r] >= 0
+            out[r, ids[r][ok]] = sims[r][ok]
+        return out
+
+
 def policy_picks(score: Any, users: np.ndarray, seen: dict[int, set[int]], k: int) -> np.ndarray:
     """The k items a policy would show each user: best scores first, with what the user already clicked removed.
     Every off-policy row (top 1 and top 10) uses this, so the systems are compared under the same rule."""
@@ -199,14 +220,15 @@ def run_ranking(
     per_source: int = 100,
     rounds: int = 300,
     threads: int = 1,
+    tower_epochs: int = 6,
 ) -> dict[str, Any]:
     """Ranker variants on logged impressions, then retrieval + ranking against the baselines on the random-exposure test.
 
     Impression metrics use every logged event of a test set (AUC of the click). The end-to-end part scores candidates
-    (union of ALS and popularity top `per_source`) for a sample of `n_eval_users` test users, as the cost of scoring
+    (union of the two-tower via HNSW, ALS and popularity, top `per_source` each) for a sample of `n_eval_users` test users, as the cost of scoring
     every pair is large; the sample is the first users by id, stated in the output.
     """
-    from tsr import offpolicy, ranker
+    from tsr import encode, offpolicy, ranker, two_tower
 
     n_users, n_items = int(t.users["user_id"].max()) + 1, int(t.videos["video_id"].max()) + 1
     standard = pd.concat([t.standard_early, t.standard_late], ignore_index=True)  # the random log never feeds a feature
@@ -222,7 +244,7 @@ def run_ranking(
             "item_ctr_times_user_tag_share": ranker.impression_metrics((X["i_ctr"] * (X["u_tag_share"] + 0.05)).to_numpy(), tests[name]),
         }  # fmt: skip
     w = ranker.exposure_weights(s.train, n_items)
-    rankers: dict[str, ranker.Ranker] = {}
+    rankers: dict[str, Any] = {}
     for objective in ("binary", "lambdarank"):
         for ipw in (False, True):
             key = f"{objective}{'_ipw' if ipw else ''}"
@@ -236,21 +258,54 @@ def run_ranking(
                 **{name: ranker.impression_metrics(r.score(X), tests[name]) for name, X in Xte.items()},
                 "feature_importance_top10": dict(list(r.importance().items())[:10]),
             }
-    # end to end: candidates from the baselines, re-ranked, scored like retrieval on the random-exposure test
+    from sklearn.metrics import roc_auc_score
+
+    from tsr.neural_ranker import NeuralConfig, NeuralRanker
+
+    t0 = time.time()
+    nr = NeuralRanker(NeuralConfig()).fit(Xtr, s.train, Xva, s.val)
+    rankers["neural_multitask"] = nr
+    out["variants"]["neural_multitask"] = {
+        "seconds": round(time.time() - t0, 1),
+        "best_epoch": nr.best_epoch,
+        "objectives": ["is_click", "long_view"],
+        "position_tower": False,  # the logs have no slot; see results/position_sim.json for the tower on simulated slates
+        **{name: ranker.impression_metrics(nr.score(X), tests[name]) for name, X in Xte.items()},
+        **{f"{name}_long_view_auc": float(roc_auc_score(tests[name]["long_view"], nr.score(X, "long_view"))) for name, X in Xte.items()},
+    }
+    # end to end: candidates from the two-tower (through HNSW), ALS and popularity, re-ranked, scored like retrieval on the random-exposure test
     full = pd.concat([s.train, s.val], ignore_index=True)
     pop = baselines.Popularity(window_days=7).fit(full, n_users, n_items)
     als = baselines.ALS(factors=32, reg=1.0, alpha=10.0, iterations=8).fit(full, n_users, n_items)
     users = np.array(sorted(evaluate.relevant_sets(s.test_random)))[:n_eval_users]
     test = s.test_random[s.test_random["user_id"].isin(users)]
     seen = evaluate.seen_sets(full)
-    cands = ranker.union_candidates([als, pop], users, n_items, per_source, seen)
+    tower_cfg = two_tower.TowerConfig(epochs=tower_epochs)
+    enc = encode.encode(t.users, t.videos, n_users, n_items)
+    t0 = time.time()
+    retr, _ = two_tower.train(s.train, s.val, enc, n_users, n_items, tower_cfg)
+    retr.histories = two_tower.user_histories(full, n_users, n_items, tower_cfg.hist_len)
+    ann = AnnSource(retr, 2 * per_source)
+    tower_seconds = round(time.time() - t0, 1)
+    sources = {"two_tower_ann": ann, "als": als, "popularity": pop}
+    cands = ranker.union_candidates(list(sources.values()), users, n_items, per_source, seen)
     date = int(s.test_random["date"].min())
     rel = evaluate.relevant_sets(test)
     # share of each user's clicked test items that the candidate set contains: the ceiling for any re-ranker
     cand_recall = float(np.mean([len(set(cands[int(u)].tolist()) & rel[int(u)]) / len(rel[int(u)]) for u in users if int(u) in rel]))
-    e2e: dict[str, Any] = {"users": int(len(users)), "per_source": per_source, "feature_date": date, "candidate_recall": round(cand_recall, 4)}
+    by_source = {
+        name: round(float(np.mean([
+            len(set(c[int(u)].tolist()) & rel[int(u)]) / len(rel[int(u)]) for u in users if int(u) in rel
+        ])), 4)
+        for name, c in ((n, ranker.union_candidates([src], users, n_items, per_source, seen)) for n, src in sources.items())
+    }  # fmt: skip
+    e2e: dict[str, Any] = {
+        "users": int(len(users)), "per_source": per_source, "feature_date": date, "candidate_recall": round(cand_recall, 4),
+        "candidate_sources": list(sources), "candidate_recall_by_source": by_source, "two_tower_epochs": tower_epochs,
+        "two_tower_seconds": tower_seconds, "serving_context": {"tab": 0, "hour": 12},
+    }  # fmt: skip
     paired: dict[str, np.ndarray] = {}
-    systems: dict[str, Any] = {"popularity": pop.score, "als": als.score}
+    systems: dict[str, Any] = {"popularity": pop.score, "als": als.score, "two_tower_ann": ann.score}
     for key, r in rankers.items():
         mat = ranker.rerank_scores(fb, r, cands, users, n_items, date)
         lookup = {int(u): i for i, u in enumerate(users)}

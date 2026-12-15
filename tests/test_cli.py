@@ -32,10 +32,12 @@ def test_retrieval_and_index_bench_run_on_synthetic_data(tmp_path: Path) -> None
 
 def test_ranking_runs_on_synthetic_data(tmp_path: Path) -> None:
     small = ["--synthetic", "--users", "250", "--videos", "100", "--seed", "5"]
-    assert cli.main(["ranking", *small, "--eval-users", "40", "--rounds", "15", "--out", str(tmp_path / "k.json")]) == 0
+    assert cli.main(["ranking", *small, "--eval-users", "40", "--rounds", "15", "--tower-epochs", "2", "--out", str(tmp_path / "k.json")]) == 0
     r = json.loads((tmp_path / "k.json").read_text())
-    assert set(r["variants"]) == {"binary", "binary_ipw", "lambdarank", "lambdarank_ipw"}
+    assert set(r["variants"]) == {"binary", "binary_ipw", "lambdarank", "lambdarank_ipw", "neural_multitask"}
+    assert 0.0 <= r["variants"]["neural_multitask"]["test_random_long_view_auc"] <= 1.0
     assert 0.5 < r["variants"]["binary"]["test_random"]["auc"] <= 1.0
     e = r["end_to_end_test_random"]
-    assert {"popularity", "als", "rank_binary"} <= set(e) and e["users"] > 0
+    assert {"popularity", "als", "two_tower_ann", "rank_binary", "rank_neural_multitask"} <= set(e) and e["users"] > 0
+    assert e["candidate_sources"] == ["two_tower_ann", "als", "popularity"] and set(e["candidate_recall_by_source"]) == set(e["candidate_sources"])
     assert set(r["off_policy_test_random"]["policies"]["als"]["top1"]) == {"replay", "snips", "ips"}

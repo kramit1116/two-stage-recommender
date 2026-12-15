@@ -44,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--eval-users", type=int, default=3000)
             p.add_argument("--rounds", type=int, default=300)
             p.add_argument("--threads", type=int, default=1)
+            p.add_argument("--tower-epochs", type=int, default=6)
         if name == "retrieval":
             p.add_argument("--epochs", type=int, default=8)
             p.add_argument("--batch", type=int, default=1024)
@@ -72,7 +73,8 @@ def main(argv: list[str] | None = None) -> int:
 
         report.write(Path(a.out), {"environment": env, **report.run_retrieval(t, s, TowerConfig(epochs=a.epochs, batch=a.batch))})
     elif a.cmd == "ranking":
-        report.write(Path(a.out), {"environment": env, **report.run_ranking(t, s, n_eval_users=a.eval_users, rounds=a.rounds, threads=a.threads)})
+        run = report.run_ranking(t, s, n_eval_users=a.eval_users, rounds=a.rounds, threads=a.threads, tower_epochs=a.tower_epochs)
+        report.write(Path(a.out), {"environment": env, **run})
     else:
         report.write(Path(a.out), {"environment": env, **report.run_baselines(t, s)})
     print("wrote", a.out)

@@ -190,4 +190,9 @@ relevance; why time splits; what to do when the neural model loses to item-item.
 
 ## 10. What failed
 
-Nothing yet.
+- The first real-data kernel run failed on a read timeout while downloading from zenodo; retries were added.
+- On the real data the learned models barely beat popularity on random exposure (recall@50 0.0141 two-tower with logQ against
+  0.0126 popularity, overlapping intervals), and the LightGBM rankers did not improve recall over the candidates. The README says so.
+- Exposure weights did not help the ranker on the real data.
+- Four serving threads in one Python process were slower than one: the serving path is Python-bound.
+- Not built: the multi-task neural ranker with a bias tower and the position-bias simulator (section 3.4, M4 and M5).

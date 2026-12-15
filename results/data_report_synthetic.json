@@ -1,0 +1,55 @@
+{
+ "environment": {
+  "date": "2026-12-15T08:55Z",
+  "commit": "f7f9de4",
+  "dirty": false,
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "data": "synthetic"
+ },
+ "splits": {
+  "train": [
+   20220408,
+   20220418
+  ],
+  "val": [
+   20220419,
+   20220421
+  ],
+  "test_random": [
+   20220422,
+   20220505
+  ],
+  "test_standard": [
+   20220429,
+   20220505
+  ],
+  "rows": {
+   "train": 132179,
+   "val": 35852,
+   "test_random": 29618,
+   "test_standard": 83519
+  },
+  "val_days": 3,
+  "test_standard_days": 7
+ },
+ "users": 3000,
+ "videos": 800,
+ "test_random": {
+  "events": 29618,
+  "users": 3000,
+  "users_not_in_train": 0,
+  "items_not_in_train": 45,
+  "click_rate": 0.1997
+ },
+ "test_standard": {
+  "events": 83519,
+  "users": 3000,
+  "users_not_in_train": 0,
+  "items_not_in_train": 43,
+  "click_rate": 0.2518
+ },
+ "train_click_rate": 0.2504,
+ "random_vs_policy_item_overlap_top50": 0.08
+}

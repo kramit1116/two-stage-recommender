@@ -1,0 +1,248 @@
+"""The serving pipeline without the web layer: stages with budgets, fallbacks, caches, cold start and a swappable index.
+
+Stages of one request: cache, candidates (ANN on the user vector, item-item from recent history, popularity), features
+and ranking, a light diversity re-rank. Each stage has a budget in milliseconds. Budgets are checked between the steps of a
+stage (cooperatively): a stage that has used its budget stops taking new steps and the response says so. If ranking cannot
+finish in time the response keeps the candidate order (best source score first) and is marked `degraded`.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import numpy as np
+
+from tsr.index import HNSWIndex, recall_vs_exact
+
+
+class UserModel(Protocol):
+    def user_vector(self, user_id: int, history: list[int]) -> np.ndarray | None:
+        """None for a user the model cannot embed (cold start)."""
+
+
+class Scorer(Protocol):
+    def __call__(self, user_id: int, items: np.ndarray, history: list[int]) -> np.ndarray: ...
+
+
+@dataclass
+class Budgets:
+    cache: float = 2.0
+    candidates: float = 10.0
+    features: float = 5.0
+    ranking: float = 20.0
+    rerank: float = 2.0
+    total: float = 50.0
+
+
+class TTLCache:
+    """Small LRU with a time to live; keys that depend on the user's history are invalidated by `drop_user`."""
+
+    def __init__(self, size: int = 5000, ttl: float = 30.0, clock: Callable[[], float] = time.monotonic) -> None:
+        self.size, self.ttl, self.clock = size, ttl, clock
+        self._d: OrderedDict[Any, tuple[float, Any]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: Any) -> Any | None:
+        with self._lock:
+            hit = self._d.get(key)
+            if hit is None or self.clock() - hit[0] > self.ttl:
+                self._d.pop(key, None)
+                return None
+            self._d.move_to_end(key)
+            return hit[1]
+
+    def put(self, key: Any, value: Any) -> None:
+        with self._lock:
+            self._d[key] = (self.clock(), value)
+            self._d.move_to_end(key)
+            while len(self._d) > self.size:
+                self._d.popitem(last=False)
+
+    def drop_user(self, user_id: int) -> None:
+        with self._lock:
+            for k in [k for k in self._d if isinstance(k, tuple) and k[0] == user_id]:
+                del self._d[k]
+
+
+class IndexHolder:
+    """The index in use. A new one is checked before it replaces the old by assigning one reference."""
+
+    def __init__(self, vectors: np.ndarray, **kw: Any) -> None:
+        self.kw = kw
+        self._vectors = vectors
+        self._index = HNSWIndex(vectors, **kw)
+        self.version = 1
+        self._lock = threading.Lock()
+
+    def current(self) -> tuple[HNSWIndex, np.ndarray, int]:
+        with self._lock:
+            return self._index, self._vectors, self.version
+
+    def swap(self, vectors: np.ndarray, min_recall: float = 0.9, probe: int = 50) -> dict[str, Any]:
+        """Build in the background (here: in the caller's thread), check count and recall on a probe, then replace."""
+        old_n = self._vectors.shape[0]
+        if vectors.shape[1] != self._vectors.shape[1]:
+            raise ValueError("embedding dimension changed")
+        if vectors.shape[0] < 0.5 * old_n:
+            raise ValueError(f"new index has {vectors.shape[0]} items, the old one {old_n}: refusing")
+        new = HNSWIndex(vectors, **self.kw)
+        rng = np.random.default_rng(0)
+        q = vectors[rng.integers(0, len(vectors), min(probe, len(vectors)))]
+        rec = recall_vs_exact(new, vectors, q, min(10, len(vectors)), [64])[0]["recall_vs_exact"]
+        if rec < min_recall:
+            raise ValueError(f"probe recall {rec:.3f} is below {min_recall}")
+        with self._lock:
+            self._index, self._vectors, self.version = new, vectors, self.version + 1
+        return {"version": self.version, "items": int(vectors.shape[0]), "probe_recall": float(rec)}
+
+
+@dataclass
+class Item:
+    item_id: int
+    score: float
+    source: str
+    reason: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Response:
+    user_id: int
+    items: list[Item]
+    cold_start: bool
+    degraded: list[str]
+    cached: bool
+    timings_ms: dict[str, float]
+    index_version: int
+
+
+RRF_K = 20
+
+
+class Recommender:
+    def __init__(
+        self,
+        holder: IndexHolder,
+        user_model: UserModel,
+        histories: dict[int, list[int]],
+        popularity: np.ndarray,
+        item_item: Callable[[list[int], int], dict[int, float]] | None = None,
+        ranker: Scorer | None = None,
+        category: np.ndarray | None = None,
+        budgets: Budgets | None = None,
+        cache: TTLCache | None = None,
+        clock: Callable[[], float] = time.perf_counter,
+        n_ann: int = 100,
+        n_item_item: int = 50,
+        n_pop: int = 30,
+    ) -> None:
+        self.holder, self.user_model, self.histories = holder, user_model, histories
+        self.popularity, self.item_item, self.ranker, self.category = popularity, item_item, ranker, category
+        self.budgets, self.cache, self.clock = budgets or Budgets(), cache or TTLCache(), clock
+        self.n_ann, self.n_item_item, self.n_pop = n_ann, n_item_item, n_pop
+        self.pop_order = np.argsort(-popularity, kind="stable")
+        self.stage_hook: Callable[[str], None] | None = None  # tests and metrics observe stages here
+
+    def record_click(self, user_id: int, item_id: int) -> None:
+        """New history invalidates what was cached for the user."""
+        self.histories.setdefault(user_id, []).append(item_id)
+        self.cache.drop_user(user_id)
+
+    def _stage(self, name: str) -> None:
+        if self.stage_hook:
+            self.stage_hook(name)
+
+    def recommend(self, user_id: int, k: int = 10) -> Response:
+        t0 = self.clock()
+        timings: dict[str, float] = {}
+        degraded: list[str] = []
+
+        def lap(name: str, since: float) -> float:
+            now = self.clock()
+            timings[name] = round((now - since) * 1000, 3)
+            return now
+
+        index, vectors, version = self.holder.current()
+        key = (user_id, k, version, len(self.histories.get(user_id, ())))
+        self._stage("cache")
+        hit = self.cache.get(key)
+        t = lap("cache", t0)
+        if hit is not None:
+            return Response(user_id, hit.items, hit.cold_start, hit.degraded, True, timings, version)
+
+        # candidates
+        self._stage("candidates")
+        pool: dict[int, Item] = {}
+        vec = self.user_model.user_vector(user_id, history) if history else None
+        cold = vec is None
+        budget_end = t + self.budgets.candidates / 1000
+        lists: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+        if vec is not None:
+            ids, sims = index.search(vec[None], self.n_ann)
+            lists["ann"] = [(int(i), {"similarity": round(float(sim), 4)}) for i, sim in zip(ids[0], sims[0], strict=True) if i >= 0]
+        if self.item_item is not None and history and self.clock() < budget_end:
+            co = sorted(self.item_item(history[-20:], self.n_item_item).items(), key=lambda x: -x[1])[: self.n_item_item]
+            lists["item_item"] = [(i, {"co_occurrence": round(float(sc_), 4)}) for i, sc_ in co]
+        elif self.item_item is not None and history:
+            degraded.append("candidates: item-item skipped (budget)")
+        seen = set(history)
+        lists["popularity"] = [(int(i), {}) for i in self.pop_order[: self.n_pop + len(seen)]]
+        # reciprocal rank fusion: the sources score on different scales, so only their ranks are combined
+        pool: dict[int, Item] = {}
+        for source, entries in lists.items():
+            rank = 0
+            for i, why in entries:
+                if i in seen:
+                    continue
+                it = pool.setdefault(i, Item(i, 0.0, source, {}))
+                it.score += 1.0 / (RRF_K + rank)
+                it.reason[source] = why or {"rank": rank}
+                rank += 1
+        t = lap("candidates", t)
+
+        # features and ranking
+        items = sorted(pool.values(), key=lambda it: -it.score)
+        self._stage("ranking")
+        if self.ranker is not None and items:
+            if (self.clock() - t0) * 1000 > self.budgets.total - self.budgets.ranking - self.budgets.rerank:
+                degraded.append("ranking: skipped, no time left; candidate order kept")
+            else:
+                ids_arr = np.array([it.item_id for it in items])
+                scores = self.ranker(user_id, ids_arr, history)
+                if (self.clock() - t) * 1000 > self.budgets.features + self.budgets.ranking:
+                    degraded.append("ranking: over budget; result kept")
+                for it, s in zip(items, scores, strict=True):
+                    it.reason["rank_score"] = round(float(s), 4)
+                    it.score = float(s)
+                items.sort(key=lambda it: -it.score)
+        t = lap("ranking", t)
+
+        # light re-rank: at most two items of the same category among the top k, when a category array is known
+        self._stage("rerank")
+        out = _diversify(items, k, self.category) if self.category is not None else items[:k]
+        lap("rerank", t)
+        timings["total"] = round((self.clock() - t0) * 1000, 3)
+        resp = Response(user_id, out, cold, degraded, False, timings, version)
+        if not degraded:
+            self.cache.put(key, resp)
+        return resp
+
+
+def _diversify(items: list[Item], k: int, category: np.ndarray, per_category: int = 2) -> list[Item]:
+    out: list[Item] = []
+    counts: dict[int, int] = {}
+    rest: list[Item] = []
+    for it in items:
+        c = int(category[it.item_id])
+        if counts.get(c, 0) < per_category:
+            out.append(it)
+            counts[c] = counts.get(c, 0) + 1
+        else:
+            rest.append(it)
+        if len(out) == k:
+            return out
+    return (out + rest)[:k]

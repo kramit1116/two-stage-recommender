@@ -176,7 +176,7 @@ class Recommender:
 
         # candidates
         self._stage("candidates")
-        pool: dict[int, Item] = {}
+        history = list(self.histories.get(user_id, ()))
         vec = self.user_model.user_vector(user_id, history) if history else None
         cold = vec is None
         budget_end = t + self.budgets.candidates / 1000

@@ -99,7 +99,8 @@ def generate(cfg: SynthConfig | None = None) -> SynthData:
     dur = videos["video_duration"].to_numpy()
 
     def affinity(u: np.ndarray, v: np.ndarray) -> np.ndarray:
-        return np.einsum("ij,ij->i", uf[u], vf[v])
+        out: np.ndarray = np.einsum("ij,ij->i", uf[u], vf[v])
+        return out
 
     def make(days: range, share_random: float, policy_strength: float, rand_only: bool) -> pd.DataFrame:
         rows = []

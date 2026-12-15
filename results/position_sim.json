@@ -1,0 +1,107 @@
+{
+ "environment": {
+  "date": "2026-12-15T16:05Z",
+  "commit": "5cb876d",
+  "dirty": false,
+  "python": "3.13.18",
+  "platform": "Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "data": "simulated slates"
+ },
+ "synthetic": true,
+ "eta": 1.0,
+ "train_requests": 6000,
+ "slate": 10,
+ "runs": [
+  {
+   "seed": 0,
+   "true_curve": [
+    1.0,
+    0.5,
+    0.333,
+    0.25,
+    0.2,
+    0.167,
+    0.143,
+    0.125,
+    0.111,
+    0.1
+   ],
+   "recovered_curve": [
+    1.0,
+    0.507,
+    0.339,
+    0.249,
+    0.21,
+    0.181,
+    0.155,
+    0.141,
+    0.128,
+    0.125
+   ],
+   "max_abs_curve_error": 0.025,
+   "auc_relevance_with_tower": 0.9772,
+   "auc_relevance_without_tower": 0.9503
+  },
+  {
+   "seed": 1,
+   "true_curve": [
+    1.0,
+    0.5,
+    0.333,
+    0.25,
+    0.2,
+    0.167,
+    0.143,
+    0.125,
+    0.111,
+    0.1
+   ],
+   "recovered_curve": [
+    1.0,
+    0.525,
+    0.353,
+    0.252,
+    0.218,
+    0.184,
+    0.149,
+    0.139,
+    0.13,
+    0.107
+   ],
+   "max_abs_curve_error": 0.025,
+   "auc_relevance_with_tower": 0.9734,
+   "auc_relevance_without_tower": 0.9461
+  },
+  {
+   "seed": 2,
+   "true_curve": [
+    1.0,
+    0.5,
+    0.333,
+    0.25,
+    0.2,
+    0.167,
+    0.143,
+    0.125,
+    0.111,
+    0.1
+   ],
+   "recovered_curve": [
+    1.0,
+    0.513,
+    0.351,
+    0.263,
+    0.22,
+    0.183,
+    0.158,
+    0.141,
+    0.122,
+    0.114
+   ],
+   "max_abs_curve_error": 0.02,
+   "auc_relevance_with_tower": 0.9729,
+   "auc_relevance_without_tower": 0.9593
+  }
+ ]
+}

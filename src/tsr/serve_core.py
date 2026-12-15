@@ -172,6 +172,7 @@ class Recommender:
         hit = self.cache.get(key)
         t = lap("cache", t0)
         if hit is not None:
+            timings["total"] = timings["cache"]
             return Response(user_id, hit.items, hit.cold_start, hit.degraded, True, timings, version)
 
         # candidates

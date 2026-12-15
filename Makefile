@@ -9,4 +9,4 @@ test:
 	pytest -q
 check: lint type test
 data:
-	python -m tsr.data download --out data/raw
+	python -m tsr.cli download --out data/raw

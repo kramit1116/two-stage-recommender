@@ -1,0 +1,103 @@
+"""Run the baselines end to end on a set of tables and write one JSON file (with date, commit, hardware and data checksum)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import platform
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from tsr import baselines, data, evaluate, metrics
+
+
+def environment(extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return "unknown"
+
+    return {
+        "date": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%MZ"),
+        "commit": git("rev-parse", "--short", "HEAD"),
+        "dirty": bool(git("status", "--porcelain")),
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "cpus": __import__("os").cpu_count(),
+        **(extra or {}),
+    }
+
+
+def data_report(t: data.Tables, s: data.Splits) -> dict[str, Any]:
+    """Counts and the split dates; the leakage-relevant facts (users and items of the test sets that never appear in training)."""
+    train_users, train_items = set(s.train["user_id"]), set(s.train["video_id"])
+    out: dict[str, Any] = {"splits": s.dates, "users": len(t.users), "videos": len(t.videos)}
+    for name, df in (("test_random", s.test_random), ("test_standard", s.test_standard)):
+        out[name] = {
+            "events": len(df),
+            "users": int(df["user_id"].nunique()),
+            "users_not_in_train": int((~df["user_id"].drop_duplicates().isin(train_users)).sum()),
+            "items_not_in_train": int((~df["video_id"].drop_duplicates().isin(train_items)).sum()),
+            "click_rate": round(float(df["is_click"].mean()), 4),
+        }
+    out["train_click_rate"] = round(float(s.train["is_click"].mean()), 4)
+    out["random_vs_policy_item_overlap_top50"] = _top_overlap(s.train, s.test_random)
+    return out
+
+
+def _top_overlap(a: pd.DataFrame, b: pd.DataFrame, n: int = 50) -> float:
+    ta = set(a["video_id"].value_counts().index[:n])
+    tb = set(b["video_id"].value_counts().index[:n])
+    return round(len(ta & tb) / n, 3)
+
+
+def run_baselines(t: data.Tables, s: data.Splits, ks: tuple[int, ...] = (10, 50, 200), seed: int = 0) -> dict[str, Any]:
+    n_users, n_items = int(t.users["user_id"].max()) + 1, int(t.videos["video_id"].max()) + 1
+    popularity_all = np.bincount(s.train.loc[s.train["is_click"] == 1, "video_id"].to_numpy(), minlength=n_items).astype(float)
+    category = t.videos.set_index("video_id").reindex(range(n_items))["tag"].fillna(-1).to_numpy().astype(int)
+    grids: dict[str, tuple[Any, dict[str, list[Any]]]] = {
+        "popularity": (baselines.Popularity, {"window_days": [3, 7, None]}),
+        "item_item": (baselines.ItemItem, {"shrink": [5.0, 20.0, 50.0]}),
+        "als": (baselines.ALS, {"factors": [16, 32], "reg": [0.1, 1.0], "alpha": [10.0, 40.0]}),
+    }
+    out: dict[str, Any] = {"ks": list(ks), "models": {}}
+    for name, (make, grid) in grids.items():
+        t0 = time.time()
+        params, val_score = baselines.tune(make, grid, s.train, s.val, n_users, n_items, k=50)
+        # the final model sees the validation days too; the test sets are later in time than all of them
+        full = pd.concat([s.train, s.val], ignore_index=True)
+        model = make(**params).fit(full, n_users, n_items)
+        entry: dict[str, Any] = {"params": params, "val_recall@50": round(val_score, 4), "seconds": round(time.time() - t0, 1)}
+        for test_name, test in (("test_random", s.test_random), ("test_standard", s.test_standard)):
+            ev = evaluate.run(model.score, test, full, n_items, ks=ks)
+            entry[test_name] = {
+                "metrics": evaluate.summarise(ev),
+                "slices": evaluate.slices(ev, full, test, n_items),
+                "coverage@50": round(metrics.coverage([lst[:50] for lst in ev.lists], n_items), 4),
+                "diversity@50": round(metrics.intra_list_diversity([lst[:50] for lst in ev.lists], category), 4),
+                "novelty@50": round(metrics.novelty([lst[:50] for lst in ev.lists], popularity_all), 3),
+            }
+            entry[f"_per_user_{test_name}"] = {k: v.tolist() for k, v in ev.per_user.items() if k == "recall@50"}
+        out["models"][name] = entry
+    # paired differences against popularity on the main test set
+    base = out["models"]["popularity"]["_per_user_test_random"]["recall@50"]
+    out["paired_vs_popularity_test_random_recall@50"] = {
+        n: metrics.paired_bootstrap(np.array(m["_per_user_test_random"]["recall@50"]), np.array(base))
+        for n, m in out["models"].items()
+        if n != "popularity"
+    }
+    for m in out["models"].values():
+        for key in [k for k in m if k.startswith("_per_user")]:
+            del m[key]
+    return out
+
+
+def write(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=1, default=float))

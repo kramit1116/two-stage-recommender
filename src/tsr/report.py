@@ -26,7 +26,7 @@ def environment(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "date": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%MZ"),
         "commit": git("rev-parse", "--short", "HEAD"),
-        "dirty": bool(git("status", "--porcelain")),
+        "dirty": bool(git("status", "--porcelain", "--", ".", ":!results")),  # results files themselves do not count
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cpus": __import__("os").cpu_count(),

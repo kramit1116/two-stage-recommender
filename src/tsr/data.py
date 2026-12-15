@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -123,18 +125,35 @@ def md5(path: Path) -> str:
     return h.hexdigest()
 
 
+def _retry(fn: Callable[[], Any], attempts: int = 5, wait: float = 10.0) -> Any:
+    """Zenodo answers slowly now and then (a Kaggle run died on a read timeout): try again with a growing pause."""
+    for k in range(attempts):
+        try:
+            return fn()
+        except (TimeoutError, OSError) as e:
+            if k == attempts - 1:
+                raise
+            print(f"download step failed ({e!r}); retry {k + 1}/{attempts - 1}", flush=True)
+            time.sleep(wait * (k + 1))
+    raise AssertionError("unreachable")
+
+
 def download(out: Path) -> dict[str, str]:
     """Download the archive from Zenodo and verify the md5 the host publishes in its record. Returns the record of what was done."""
     out.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(f"https://zenodo.org/api/records/{ZENODO_RECORD}", timeout=60) as r:  # noqa: S310
-        record = json.load(r)
+
+    def get_record() -> Any:
+        with urllib.request.urlopen(f"https://zenodo.org/api/records/{ZENODO_RECORD}", timeout=120) as r:  # noqa: S310
+            return json.load(r)
+
+    record = _retry(get_record)
     files = {f["key"]: f for f in record["files"]}
     if ARCHIVE_NAME not in files:
         raise RuntimeError(f"{ARCHIVE_NAME} is not in zenodo record {ZENODO_RECORD}; files: {sorted(files)}")
     f = files[ARCHIVE_NAME]
     expected = str(f["checksum"]).removeprefix("md5:")
     target = out / ARCHIVE_NAME
-    urllib.request.urlretrieve(f["links"]["self"], target)  # noqa: S310
+    _retry(lambda: urllib.request.urlretrieve(f["links"]["self"], target))  # noqa: S310
     got = md5(target)
     if got != expected:
         target.unlink()

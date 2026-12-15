@@ -68,3 +68,24 @@ def test_load_raw_accepts_real_style_columns(tmp_path: Path) -> None:
 
     e = encode.encode(back.users, back.videos, len(users), len(videos))
     assert e.user_card[0] == 5  # four labels plus the unknown code 0
+
+
+def test_download_steps_are_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tsr import data as d
+
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    calls = {"n": 0}
+
+    def flaky() -> str:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise TimeoutError("read timed out")
+        return "ok"
+
+    assert d._retry(flaky) == "ok" and calls["n"] == 3
+
+    def always() -> str:
+        raise TimeoutError("down")
+
+    with pytest.raises(TimeoutError):
+        d._retry(always, attempts=2)

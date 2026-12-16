@@ -8,14 +8,13 @@ random-exposure test set, bootstrap intervals, baselines built first, point-in-t
 serving stack with latency budgets.
 
 **Status: retrieval, ranking (LightGBM and a small multi-task neural ranker), off-policy estimates, a position-bias simulation and
-serving are built. The honest result so far is that the learned models barely beat popularity.** After the first review the
-end-to-end and off-policy tables below are being rerun with the two-tower as a candidate source (kernel `tsr-real`, submitted
-2026-12-15); until that run is collected they show the earlier run and say so.
+serving are built. The honest result is that the learned models barely beat popularity.** The end-to-end and off-policy
+tables below use the two-tower as a candidate source (kernel `tsr-real`, rerun of 2026-12-15).
 
 ![Candidate inspector at 1440 px, synthetic data](docs/img/inspector-1440.png)
 
 The screenshot is the demo UI running on the synthetic generator (`--synthetic`), not on KuaiRand: the real data is not
-downloadable in the session and the demo was not run on it.
+not downloadable in the environment used for the demo, so the demo was not run on it.
 
 ## Data and splits
 

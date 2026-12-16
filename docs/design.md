@@ -17,7 +17,7 @@ logged random-exposure data, and serves it with a per-stage latency budget.
 Fixed assumptions:
 
 - Public data only, with its licence recorded. CPU is enough for the main dataset; Kaggle runs the real-data
-  jobs because the build session cannot download it (section 3.1).
+  jobs because the sandboxed development environment cannot download it (section 3.1).
 - The neural models must beat the baselines or the README says they do not.
 - Single-machine serving; scaling is described, not built.
 
@@ -55,10 +55,10 @@ video was shown) but not the rank in a list. So position bias is handled in two 
  demo UI: pick a user, see the list and why each item was chosen
 ```
 
-### 3.1 Running without the data in the session
+### 3.1 Running without the data locally
 
-The session's network policy blocks the dataset host. On any normal machine `make data` downloads KuaiRand-Pure
-and the whole pipeline runs on CPU. In the build, real-data training and evaluation run in a Kaggle CPU kernel
+The development environment's network policy blocks the dataset host. On any normal machine `make data` downloads KuaiRand-Pure
+and the whole pipeline runs on CPU. Real-data training and evaluation run in a Kaggle CPU kernel
 (GPU only if the two-tower training needs it) through `jobs/`, and return metrics files and small artefacts
 (item embeddings are about 2 MB). Tests and CI use a synthetic generator with the same schema, including random
 exposure and a planted popularity skew, so every code path runs without the data. Data and weights are never
@@ -160,7 +160,7 @@ stage and throughput at several concurrency levels.
 | Leakage through features computed over the whole log | inflated metrics | point-in-time feature builder with tests |
 | Small item pool makes ANN trivial | unconvincing retrieval story | synthetic one-million-item benchmark, labelled |
 | No slot positions in the data | position bias only simulated | stated plainly; simulator with known ground truth |
-| Dataset host blocked in the session | real runs only in Kaggle | synthetic data for tests; Kaggle CPU kernel for real numbers |
+| Dataset host blocked in the development environment | real runs only in Kaggle | synthetic data for tests; Kaggle CPU kernel for real numbers |
 
 ## 7. Milestones, each with a check
 
@@ -174,7 +174,7 @@ stage and throughput at several concurrency levels.
 | M5 | Off-policy estimates and position-bias simulator | estimator unit tests on synthetic logs with known truth; results saved |
 | M6 | Serving: stages, budgets, fallbacks, cache, cold start, hot index swap, metrics | integration tests; zero errors during swaps under load |
 | M7 | Latency and throughput benchmarks, demo UI | `results/serving.json`; Playwright on the demo at 390/820/1440 px |
-| M8 | README with screenshot, diagram, results and limits; CI | every README number traceable to `results/`; CI green on `claude/ci` in under 10 minutes |
+| M8 | README with screenshot, diagram, results and limits; CI | every README number traceable to `results/`; CI green in under 10 minutes |
 
 ## 8. Interview angles the design must support
 

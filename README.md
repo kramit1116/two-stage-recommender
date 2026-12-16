@@ -1,5 +1,7 @@
 # two-stage-recommender
 
+[![CI](https://github.com/kramit1116/two-stage-recommender/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/kramit1116/two-stage-recommender/actions/workflows/ci.yml)
+
 Retrieval then ranking for short-video recommendation, evaluated on the one public dataset where part of the exposure was
 random: KuaiRand-Pure. The point of the project is the evaluation, not a leaderboard number: time splits, a
 random-exposure test set, bootstrap intervals, baselines built first, point-in-time features, off-policy estimates, and a

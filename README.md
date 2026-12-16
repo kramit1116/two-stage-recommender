@@ -136,6 +136,8 @@ python -m tsr.cli position-sim --out /tmp/position_sim.json   # position-bias to
 and `hour`, which the ranker uses (they carry most of its gain). `/admin/swap-index` is closed unless `TSR_ADMIN_TOKEN` is set; a new
 index is checked against the old one (recall against exact search, and neighbourhood overlap with the old index) before the swap.
 
+`make check` is verified in CI: [green run on main](https://github.com/kramit1116/two-stage-recommender/actions/runs/49738258234).
+
 The real-data numbers come from `kaggle/real/run.py`, which runs `download`, `report`, `baselines`, `retrieval` and `ranking`.
 
 ## Architecture
